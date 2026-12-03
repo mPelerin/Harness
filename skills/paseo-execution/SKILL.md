@@ -22,8 +22,27 @@ pas un profil par rôle.
 ## Réutilisé, rien de recréé
 `feature`, `livrer`, `revue`, `verifier` (méthode et portes), `pilotage-agents-paseo` (commandes),
 `docs/modeles.md` (niveaux de modèles), `methode/portes.md`, `pre-vol.sh` (prérequis du ticket).
-Neuf ici : 4 scripts, 3 briefs, 1 matrice. Tout s'exécute sous baptiste :
+Neuf ici : 5 scripts, 3 briefs, 1 matrice. Tout s'exécute sous baptiste :
 `sudo -n -u baptiste -H bash <chemin>/scripts/<script>.sh ...` (les scripts refusent root).
+
+## Deux modes, jamais ensemble
+Disponible ne veut pas dire activé. `scripts/paseo-contexte.sh` donne le mode, lu dans l'environnement Paseo
+(`PASEO_AGENT_ID`, `PASEO_WORKSPACE_ID`) et dans la chaîne des processus parents. `paseo-preflight.sh` et
+`paseo-combine.sh` s'arrêtent avec le code 3 quand l'orchestration est interdite.
+
+| Contexte | Orchestrer ? |
+| --- | --- |
+| **Orchestré** : session Hermès (mode principal). Hermès délègue, Claude Code développe, Codex relit. | Oui |
+| **Autonome** : l'utilisateur a lancé Claude Code lui-même et demande `paseo-execution`. | Oui, avec `--demande-explicite` |
+| **Délégué** : agent Claude ou Codex lancé par Paseo ou par Hermès (dev, PR, revue). | Non |
+| **Indéterminé** : chaîne de processus illisible. | Non |
+
+- Un agent délégué ne lance, ne relance et ne planifie aucun agent : il rend son résultat au pilote.
+- Orchestré : chaque agent porte `--label harness-orchestre=hermes` (autonome : `harness-orchestre=autonome`). En mode
+  autonome, le préflight refuse s'il reste un agent ouvert avec le label hermes : jamais deux orchestrations en même temps.
+- Les deux modes suivent les mêmes règles : Harness, Ponytail, portes humaines. Seul l'orchestrateur choisit les modèles.
+- Crochet Claude Code (`paseo-contexte.sh --hook-claude`) : bloque `paseo run|send|schedule...` dans un agent
+  délégué. Il n'est pas installé par ce skill : c'est un réglage de `~/.claude/settings.json`, à valider.
 
 ## Étapes
 1. **Lire l'existant.** AGENTS.md du projet, ticket (`gh issue view N --json title,body`, sans `--json` l'erreur
@@ -33,10 +52,13 @@ Neuf ici : 4 scripts, 3 briefs, 1 matrice. Tout s'exécute sous baptiste :
    Les périmètres de deux tickets doivent être disjoints, README, AGENTS.md et workflows compris.
 3. **Choisir les modèles** dans `references/matrice-roles-modeles.md`, sans créer d'autre table.
 4. **Écrire les briefs** depuis `templates/` dans un dossier de passage `install -d -m 755 /tmp/<mission>`
-   (baptiste doit pouvoir les lire). Remplir chaque `{{CHAMP}}`. Les cas limites sont choisis pour CE ticket :
+   (baptiste doit pouvoir les lire, jamais 777 : approbation assurée). Ce dossier est à root : les sorties des
+   commandes sous baptiste (JSON de `run`, fichier de `paseo-mesures.py`) vont dans un sous-dossier
+   `install -d -m 755 -o baptiste -g baptiste <dossier>/sortie`. Remplir chaque `{{CHAMP}}`. Les cas limites sont choisis pour CE ticket :
    n'écrire que ceux qui peuvent réellement casser sa fonction, pas une liste fixe.
 5. **Lancer le dev.** `paseo run --no-wait --json --provider ... --mode auto --cwd D --new-workspace worktree
-   --worktree-mode branch-off --new-branch N-mots --base preprod --worktree-slug N-mots "$(cat brief)"`.
+   --worktree-mode branch-off --new-branch N-mots --base preprod --worktree-slug N-mots
+   --label harness-orchestre=hermes "$(cat brief)"`.
    Mode `auto` : jamais `bypassPermissions`. Marquer chaque envoi et chaque retour de `paseo wait` avec
    `paseo-mesures.py marquer` (debut au lancement, fin au retour).
 6. **Contrôles du pilote** après chaque tour : `paseo-verifier.sh --worktree W --base preprod --commits 1
