@@ -4,7 +4,7 @@
 La note synchronisée est la source de vérité. Les droits viennent d'un fichier hors du coffre,
 <DOSSIER_AUTORITE>/autorisations.json. Contrat et limites : docs/obsidian-metadonnees.md.
 """
-import contextlib, json, os, re, stat, unicodedata, uuid
+import contextlib, hashlib, json, os, re, stat, types, unicodedata, uuid
 from pathlib import Path
 
 FICHIER_AUTORITE = "autorisations.json"
@@ -15,6 +15,9 @@ CLES_ROLE = {
 }
 BARRES_TROMPEUSES = set("⁄∕⧸")
 ALPHABETS = {"LATIN", "CYRILLIC", "GREEK", "ARMENIAN", "CHEROKEE", "FULLWIDTH", "MATHEMATICAL"}
+TEMPORAIRE = ".{}.harness-tmp-"
+# suite du nom de la note : note.conflict..., note.sync-conflict-..., note (Conflicted copy ...)
+SUITE_DE_CONFLIT = re.compile(r"(?:\.md)?[ ._-]*(?:sync-)?\(?conflict| \([^)]*conflicted copy", re.I)
 
 
 class Refus(Exception):
@@ -180,6 +183,9 @@ def charger(dossier):
     try:
         dossier = Path(dossier).resolve(strict=True)
         fichier = dossier / FICHIER_AUTORITE
+        infos = fichier.lstat()
+        if not stat.S_ISREG(infos.st_mode) or infos.st_nlink > 1:
+            raise Refus(f"l'autorité doit être un fichier ordinaire, sans lien : {fichier}")
         brut = fichier.read_bytes()
         donnees = json.loads(brut)
         declare = Path(donnees["coffre"])
@@ -187,9 +193,8 @@ def charger(dossier):
         projets = donnees["projets"]
         if not declare.is_absolute() or not coffre.is_dir() or not isinstance(projets, dict):
             raise ValueError("coffre absolu et table des projets attendus")
-        for chemin in (dossier, fichier.resolve()):
-            if chemin.is_relative_to(coffre):
-                raise Refus(f"l'autorité ne doit jamais être dans le coffre : {chemin}")
+        if dossier.is_relative_to(coffre):
+            raise Refus(f"l'autorité ne doit jamais être dans le coffre : {dossier}")
         identites = []
         for racine, fiche in projets.items():
             if any(n.startswith(".") or n == "node_modules" for n in parties(racine)):
@@ -210,7 +215,7 @@ def charger(dossier):
 
 
 @contextlib.contextmanager
-def garde(autorite, projet, relatif):
+def garde(autorite, projet, relatif, nettoyer=False):
     """Ouvre le dossier parent de `relatif` dans la racine de `projet` et rend (descripteur, nom).
 
     Seule porte d'accès à une racine. Aucun lien symbolique n'est suivi, et le descripteur
@@ -234,6 +239,8 @@ def garde(autorite, projet, relatif):
                     suivant = os.open(nom, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=fd)
                     os.close(fd)
                     fd = suivant
+            if nettoyer:
+                _nettoyer(fd, noms[-1])
             _controler_fichier(fd, noms[-1])
         except OSError as erreur:
             raise Refus(f"chemin inaccessible : {cible} ({erreur.strerror})") from erreur
@@ -258,3 +265,192 @@ def _controler_fichier(fd, nom):
         raise Refus(f"{nom} n'est pas un fichier ordinaire")
     if infos.st_nlink > 1:
         raise Refus(f"{nom} porte un lien dur : son contenu est partagé avec un autre chemin")
+
+
+# ---------- écriture atomique, conflits, reprise ----------
+
+def _nettoyer(fd, nom):
+    """Retire les temporaires laissés par une écriture interrompue. À appeler sous verrou."""
+    motif = re.escape(TEMPORAIRE.format(nom)) + "[0-9a-f]{32}"
+    for entree in os.listdir(fd):
+        if re.fullmatch(motif, entree):
+            os.unlink(entree, dir_fd=fd)
+
+
+def _contenu(fd, nom):
+    try:
+        ouvert = os.open(nom, os.O_RDONLY | os.O_NOFOLLOW, dir_fd=fd)
+    except FileNotFoundError:
+        return None
+    with open(ouvert, "rb") as flux:
+        return flux.read()
+
+
+def _texte(octets):
+    try:
+        return (octets or b"").decode("utf-8")
+    except UnicodeDecodeError as erreur:
+        raise Refus("la note n'est pas en UTF-8") from erreur
+
+
+def _empreinte(octets):
+    return None if octets is None else hashlib.sha256(octets).hexdigest()
+
+
+def _conflits(fd, nom):
+    tige = nom.removesuffix(".md")
+    return sorted(e for e in os.listdir(fd)
+                  if e != nom and e.startswith(tige) and SUITE_DE_CONFLIT.match(e[len(tige):]))
+
+
+def _refuser_conflits(fd, nom):
+    trouves = _conflits(fd, nom)
+    if trouves:
+        raise Conflit(f"fichier de conflit de synchronisation à résoudre d'abord : {', '.join(trouves)}")
+
+
+def _ecrire_atomique(fd, nom, nouveau, ancien):
+    """Remplace `nom` d'un seul coup, seulement s'il contient encore `ancien` (None : n'existe pas)."""
+    temporaire = TEMPORAIRE.format(nom) + uuid.uuid4().hex
+    mode = 0o644 if ancien is None else stat.S_IMODE(os.stat(nom, dir_fd=fd, follow_symlinks=False).st_mode)
+    ouvert = os.open(temporaire, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600, dir_fd=fd)
+    try:
+        with open(ouvert, "wb") as flux:
+            flux.write(nouveau)
+            flux.flush()
+            os.fchmod(flux.fileno(), mode)
+            os.fsync(flux.fileno())
+        _refuser_conflits(fd, nom)
+        # shortcut: la synchro ne prend pas notre verrou ; il reste un instant entre cette relecture et le
+        # remplacement. À revoir si Obsidian offre un jour une écriture conditionnelle.
+        if _contenu(fd, nom) != ancien:
+            raise Conflit(f"{nom} a changé pendant l'opération : relire puis recommencer")
+        if ancien is None:
+            try:
+                os.link(temporaire, nom, src_dir_fd=fd, dst_dir_fd=fd)  # échoue si la note est apparue
+            except FileExistsError as erreur:
+                raise Conflit(f"{nom} est apparu pendant l'opération : relire puis recommencer") from erreur
+        else:
+            os.replace(temporaire, nom, src_dir_fd=fd, dst_dir_fd=fd)
+    finally:
+        with contextlib.suppress(FileNotFoundError):
+            os.unlink(temporaire, dir_fd=fd)
+    os.fsync(fd)
+
+
+@contextlib.contextmanager
+def _verrou(dossier):
+    """Une seule écriture à la fois par installation."""
+    import fcntl  # Linux et macOS : importé ici pour que vault_projets.py reste utilisable ailleurs
+    try:
+        fd = os.open(dossier, os.O_RDONLY | os.O_DIRECTORY)
+    except OSError as erreur:
+        raise Refus(f"dossier d'autorité inaccessible : {erreur}") from erreur
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        yield fd
+    finally:
+        os.close(fd)
+
+
+# ---------- opérations ----------
+
+VALEURS_PERMISES = {
+    "harness_niveau": lambda v: v in ("light", "standard", "advanced"),
+    "harness_risques": lambda v: isinstance(v, list) and all(map(_texte_sur, v)) and len(set(v)) == len(v),
+    "harness_techno": lambda v: v == "" or _texte_sur(v),
+    "harness_mobile": lambda v: v in ("aucun", "responsive", "pwa", "natif", "a-qualifier"),
+    "harness_incubation": lambda v: isinstance(v, bool),
+}
+
+
+def _nom_note(projet):
+    return f"{str(projet).rsplit('/', 1)[-1]}.md"
+
+
+def _fiche(autorite, projet):
+    fiche = autorite["projets"].get(projet)
+    if not fiche or not fiche["roles"]:
+        raise Refus(f"aucun droit sur ce projet dans l'autorité : {projet!r}")
+    return fiche
+
+
+@contextlib.contextmanager
+def _modification(autorite, projet, role, operation, empreinte):
+    """Droits, verrou, garde, reprise et contrôle de concurrence communs à toute écriture."""
+    if role != operation:
+        raise Refus(f"le rôle {role!r} ne peut pas faire cette opération (rôle requis : {operation})")
+    with _verrou(autorite) as fd_autorite:
+        _nettoyer(fd_autorite, FICHIER_AUTORITE)
+        droits = charger(autorite)
+        fiche = _fiche(droits, projet)
+        if role not in fiche["roles"]:
+            raise Refus(f"rôle {role} non accordé à {projet} par l'autorité")
+        with garde(droits, projet, _nom_note(projet), nettoyer=True) as (fd, nom):
+            _refuser_conflits(fd, nom)
+            octets = _contenu(fd, nom)
+            if empreinte is not None and empreinte != _empreinte(octets):
+                raise Conflit(f"{nom} a changé depuis votre lecture : relire puis recommencer")
+            texte = _texte(octets)
+            yield types.SimpleNamespace(
+                droits=droits, fiche=fiche, fd_autorite=fd_autorite, nom=nom, octets=octets, texte=texte,
+                entete=lire_entete(texte),
+                ecrire=lambda neuf: _ecrire_atomique(fd, nom, neuf.encode("utf-8"), octets))
+
+
+def _controler_identite(note):
+    attendu = note.fiche.get("harness_id")
+    if attendu is None or note.entete.get("harness_id") != attendu:
+        raise Refus("harness_id absent ou différent de celui de l'autorité : projet non initialisé ou note modifiée")
+
+
+def lire(autorite, projet):
+    droits = charger(autorite)
+    fiche = _fiche(droits, projet)
+    with garde(droits, projet, _nom_note(projet)) as (fd, nom):
+        octets = _contenu(fd, nom)
+        if octets is None:
+            raise Refus(f"note absente : {projet}/{nom}")
+        entete = lire_entete(_texte(octets))
+        if entete.get("harness_id") != fiche.get("harness_id"):
+            raise Refus("harness_id de la note différent de celui de l'autorité")
+        return {"metadonnees": entete, "empreinte": _empreinte(octets), "conflits": _conflits(fd, nom)}
+
+
+def initialiser(autorite, projet, role, empreinte=None):
+    """Crée la note ou ajoute harness_id et harness_racine absents."""
+    with _modification(autorite, projet, role, "initialisation", empreinte) as note:
+        attendu = note.fiche.get("harness_id")
+        if note.entete.get("harness_id") not in (None, attendu):
+            raise Refus("harness_id de la note inconnu de l'autorité ou modifié : jamais adopté ni écrasé")
+        identite = attendu or str(uuid.uuid4())
+        ajouts = {c: v for c, v in (("harness_id", identite), ("harness_racine", projet))
+                  if note.entete.get(c) is None}
+        depart = note.texte if note.octets is not None else f"# {note.nom.removesuffix('.md')}\n"
+        neuf = ecrire_entete(depart, ajouts) if ajouts else None
+        if attendu is None:
+            # l'autorité d'abord : après une interruption, la relance reprend le même identifiant
+            donnees = json.loads(note.droits["brut"])
+            donnees["projets"][projet]["harness_id"] = identite
+            _ecrire_atomique(note.fd_autorite, FICHIER_AUTORITE,
+                             (json.dumps(donnees, ensure_ascii=False, indent=2) + "\n").encode("utf-8"),
+                             note.droits["brut"])
+        if neuf is not None:
+            note.ecrire(neuf)
+        return {"harness_id": identite, "ecrit": neuf is not None}
+
+
+def qualifier(autorite, projet, valeurs, role, empreinte=None):
+    """Écrit les clés de qualification, et elles seules."""
+    hors = sorted(set(valeurs) - set(CLES_ROLE["qualification"]))
+    if hors:
+        raise Refus(f"clés hors du rôle qualification : {', '.join(hors)}")
+    for cle, valeur in valeurs.items():
+        if not VALEURS_PERMISES[cle](valeur):
+            raise Refus(f"valeur hors contrat pour {cle} : {valeur!r}")
+    with _modification(autorite, projet, role, "qualification", empreinte) as note:
+        _controler_identite(note)
+        ajouts = {c: v for c, v in valeurs.items() if c not in note.entete or note.entete[c] != v}
+        if ajouts:
+            note.ecrire(ecrire_entete(note.texte, ajouts))
+        return {"ecrit": bool(ajouts)}

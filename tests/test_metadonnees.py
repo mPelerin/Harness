@@ -154,5 +154,212 @@ class FrontmatterTest(unittest.TestCase):
             m.ecrire_entete("---\njamais fermé\n", {"harness_niveau": "light"})
 
 
+class NoteJetable(CoffreJetable):
+    CORPS = "---\ntype: projet\ninconnue: 'x'\n---\n# Alpha\n\nTexte à garder.\n"
+
+    def setUp(self):
+        super().setUp()
+        self.note.write_text(self.CORPS, encoding="utf-8")
+
+    def pin(self, projet="Alpha"):
+        return json.loads((self.autorite / "autorisations.json").read_text())["projets"][projet].get("harness_id")
+
+    def init(self, **options):
+        return m.initialiser(self.autorite, "Alpha", "initialisation", **options)
+
+    def qualifier(self, **valeurs):
+        return m.qualifier(self.autorite, "Alpha", valeurs, "qualification")
+
+    def refuse_sans_rien_changer(self, action, erreur=m.Refus):
+        avant = self.note.read_bytes()
+        with self.assertRaises(erreur):
+            action()
+        self.assertEqual(self.note.read_bytes(), avant)
+
+
+class IdentiteEtRolesTest(NoteJetable):
+    def test_initialisation_puis_relance_sans_effet(self):
+        premier = self.init()
+        octets = self.note.read_bytes()
+        self.assertEqual(self.init(), {"harness_id": premier["harness_id"], "ecrit": False})
+        self.assertEqual(self.note.read_bytes(), octets)
+        self.assertEqual(self.pin(), premier["harness_id"])
+        self.assertEqual(self.note.read_text(encoding="utf-8"), self.CORPS.replace(
+            "inconnue: 'x'\n", f"inconnue: 'x'\nharness_id: {premier['harness_id']}\nharness_racine: \"Alpha\"\n"))
+
+    def test_initialisation_cree_la_note(self):
+        self.note.unlink()
+        ident = self.init()["harness_id"]
+        self.assertEqual(self.note.read_text(encoding="utf-8"),
+                         f'---\nharness_id: {ident}\nharness_racine: "Alpha"\n---\n# Alpha\n')
+        self.assertEqual(os.stat(self.note).st_nlink, 1)
+
+    def test_qualification(self):
+        self.init()
+        valeurs = {"harness_niveau": "standard", "harness_risques": ["paiement"], "harness_techno": "autre:Zig",
+                   "harness_mobile": "a-qualifier", "harness_incubation": False}
+        self.assertTrue(self.qualifier(**valeurs)["ecrit"])
+        self.assertFalse(self.qualifier(**valeurs)["ecrit"])
+        lu = m.lire(self.autorite, "Alpha")
+        self.assertEqual({c: lu["metadonnees"][c] for c in valeurs}, valeurs)
+        self.assertIn("Texte à garder.", self.note.read_text(encoding="utf-8"))
+
+    def test_valeurs_hors_contrat(self):
+        self.init()
+        for cle, valeur in (("harness_niveau", "expert"), ("harness_mobile", ""), ("harness_incubation", "true"),
+                            ("harness_risques", "paiement"), ("harness_risques", ["a", "a"]),
+                            ("harness_risques", [["a"]]), ("harness_techno", "a\nharness_id: b"),
+                            ("harness_techno", None)):
+            self.refuse_sans_rien_changer(lambda: self.qualifier(**{cle: valeur}))
+
+    def test_chaque_role_reste_dans_ses_operations(self):
+        self.refuse_sans_rien_changer(lambda: m.initialiser(self.autorite, "Alpha", "qualification"))
+        self.assertIsNone(self.pin())
+        self.init()
+        for cle in ("harness_id", "harness_racine", "harness_fils", "type"):
+            self.refuse_sans_rien_changer(lambda: self.qualifier(**{cle: "x"}))
+        self.refuse_sans_rien_changer(
+            lambda: m.qualifier(self.autorite, "Alpha", {"harness_niveau": "light"}, "initialisation"))
+
+    def test_role_non_accorde_par_l_autorite(self):
+        self.autoriser({"Alpha": {"roles": ["qualification"]}})
+        self.refuse_sans_rien_changer(self.init)
+
+    def test_harness_id_modifie_a_la_main(self):
+        ident = self.init()["harness_id"]
+        texte = self.note.read_text(encoding="utf-8")
+        for faux in ("3f2b8c1e-9a4d-4e7b-8c2a-1d5e6f7a8b9c", '""'):
+            self.note.write_text(texte.replace(ident, faux), encoding="utf-8")
+            for action in (self.init, lambda: self.qualifier(harness_niveau="light"),
+                           lambda: m.lire(self.autorite, "Alpha")):
+                self.refuse_sans_rien_changer(action)
+        self.assertEqual(self.pin(), ident)
+
+    def test_harness_id_efface_est_restaure_a_l_identique(self):
+        ident = self.init()["harness_id"]
+        self.note.write_text(self.CORPS, encoding="utf-8")
+        self.refuse_sans_rien_changer(lambda: self.qualifier(harness_niveau="light"))
+        self.assertEqual(self.init()["harness_id"], ident)
+
+    def test_identifiant_inconnu_de_l_autorite_jamais_adopte(self):
+        self.note.write_text("---\nharness_id: 3f2b8c1e-9a4d-4e7b-8c2a-1d5e6f7a8b9c\n---\n", encoding="utf-8")
+        self.refuse_sans_rien_changer(self.init)
+        self.assertIsNone(self.pin())
+
+    def test_harness_racine_editee_n_etend_aucun_droit(self):
+        self.init()
+        beta = self.coffre / "Beta" / "Beta.md"
+        beta.write_text("# Beta\n", encoding="utf-8")
+        for racine in ('"Beta"', '".."', f'"{self.dehors}"'):
+            texte = self.note.read_text(encoding="utf-8")
+            self.note.write_text(texte.replace('harness_racine: "Alpha"', f"harness_racine: {racine}"), encoding="utf-8")
+            self.qualifier(harness_niveau="light")
+            self.assertEqual(beta.read_text(encoding="utf-8"), "# Beta\n")
+            self.assertEqual(sorted(p.name for p in self.dehors.iterdir()), ["secret.md"])
+            with self.assertRaises(m.Refus):
+                with m.garde(m.charger(self.autorite), "Alpha", "../Beta/Beta.md"):
+                    pass
+            self.note.write_text(texte, encoding="utf-8")
+
+    def test_note_liee_vers_l_exterieur(self):
+        for lier in (lambda: self.note.symlink_to(self.secret), lambda: os.link(self.secret, self.note)):
+            self.note.unlink()
+            lier()
+            for action in (self.init, lambda: self.qualifier(harness_niveau="light"),
+                           lambda: m.lire(self.autorite, "Alpha")):
+                with self.assertRaises(m.Refus):
+                    action()
+            self.assertEqual(self.secret.read_text(encoding="utf-8"), "intact\n")
+
+
+class ConflitsEtRepriseTest(NoteJetable):
+    def test_fichier_de_conflit(self):
+        self.init()
+        for nom in ("Alpha.conflict.md", "Alpha.md.conflict-2", "Alpha.sync-conflict-20260101-120000-AB.md",
+                    "Alpha (Conflicted copy PC 202611281430).md"):
+            double = self.note.parent / nom
+            double.write_text("autre version\n", encoding="utf-8")
+            self.refuse_sans_rien_changer(lambda: self.qualifier(harness_niveau="light"), m.Conflit)
+            self.refuse_sans_rien_changer(self.init, m.Conflit)
+            self.assertEqual(m.lire(self.autorite, "Alpha")["conflits"], [nom])
+            self.assertEqual(double.read_text(encoding="utf-8"), "autre version\n")
+            double.unlink()
+        (self.note.parent / "Alpha - Conflits à trancher.md").write_text("note normale\n", encoding="utf-8")
+        self.assertTrue(self.qualifier(harness_niveau="light")["ecrit"])
+
+    def test_empreinte_perimee(self):
+        self.init()
+        empreinte = m.lire(self.autorite, "Alpha")["empreinte"]
+        with self.note.open("a", encoding="utf-8") as flux:
+            flux.write("ajout venu d'un autre appareil\n")
+        self.refuse_sans_rien_changer(lambda: m.qualifier(
+            self.autorite, "Alpha", {"harness_niveau": "light"}, "qualification", empreinte=empreinte), m.Conflit)
+
+    def test_modification_pendant_l_ecriture(self):
+        self.init()
+        synchro = self.note.read_bytes() + b"venu de la synchro\n"
+        vrai_fsync = os.fsync
+
+        def fsync(fd):
+            vrai_fsync(fd)
+            self.note.write_bytes(synchro)
+
+        with patch.object(m.os, "fsync", fsync), self.assertRaises(m.Conflit):
+            self.qualifier(harness_niveau="light")
+        self.assertEqual(self.note.read_bytes(), synchro)
+        self.assertEqual(os.listdir(self.note.parent), ["Alpha.md"])
+
+    def test_note_apparue_pendant_la_creation(self):
+        self.note.unlink()
+        vrai_link = os.link
+
+        def link(source, cible, **options):
+            self.note.write_bytes(b"venu de la synchro\n")
+            vrai_link(source, cible, **options)
+
+        with patch.object(m.os, "link", link), self.assertRaises(m.Conflit):
+            self.init()
+        self.assertEqual(self.note.read_bytes(), b"venu de la synchro\n")
+
+    def interrompre(self, action, fonction):
+        """Coupe le processus sur le remplacement de la note, temporaire laissé sur place."""
+        vraie, vrai_unlink = getattr(os, fonction), os.unlink
+
+        def couper(source, cible, **options):
+            if cible != "Alpha.md":
+                return vraie(source, cible, **options)
+            raise KeyboardInterrupt
+
+        def garder(chemin, **options):
+            if "harness-tmp" not in chemin:
+                vrai_unlink(chemin, **options)
+
+        with patch.object(m.os, fonction, couper), patch.object(m.os, "unlink", garder):
+            with self.assertRaises(KeyboardInterrupt):
+                action()
+
+    def test_reprise_apres_interruption(self):
+        self.interrompre(self.init, "replace")
+        ident = self.pin()
+        self.assertEqual(self.note.read_text(encoding="utf-8"), self.CORPS)
+        self.assertEqual(len(os.listdir(self.note.parent)), 2)
+        self.assertEqual(self.init(), {"harness_id": ident, "ecrit": True})
+        self.assertEqual(os.listdir(self.note.parent), ["Alpha.md"])
+        self.assertEqual(self.note.read_text(encoding="utf-8").count("harness_id"), 1)
+
+    def test_reprise_apres_creation_interrompue_entre_lien_et_menage(self):
+        self.note.unlink()
+        self.init()
+        os.link(self.note, self.note.parent / f".Alpha.md.harness-tmp-{'0' * 32}")
+        self.assertFalse(self.init()["ecrit"])
+        self.assertEqual(os.listdir(self.note.parent), ["Alpha.md"])
+
+    def test_menage_limite_aux_temporaires_du_module(self):
+        autre = self.note.parent / ".Alpha.md.harness-tmp-notes"
+        autre.write_text("à moi\n", encoding="utf-8")
+        self.init()
+        self.assertTrue(autre.exists())
+
+
 if __name__ == "__main__":
     unittest.main()
