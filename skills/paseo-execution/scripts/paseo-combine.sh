@@ -2,7 +2,7 @@
 # paseo-combine.sh : prouve que des branches de tickets se combinent, sans toucher au dépôt réel.
 # Clone jetable (mktemp -d, conservé, jamais supprimé ici), AUCUN commit (le hook de commit du poste
 # refuse les adresses e-mail non autorisées, même dans un clone), pas de rm -rf, pas de config git globale.
-# À lancer sous baptiste : sudo -n -u baptiste -H bash paseo-combine.sh ...
+# À lancer sous le compte non root qui possède le dépôt : sudo -n -u <compte> -H bash paseo-combine.sh ...
 #
 # Usage :
 #   paseo-combine.sh --depot DOSSIER --base preprod --branche A --branche B [--branche C ...]

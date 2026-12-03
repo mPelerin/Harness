@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # paseo-verifier.sh : les contrôles du pilote sur un worktree, à lancer après un agent. Ne modifie rien.
 # On ne se fie pas au compte rendu de l'agent : on relance, on compte, on compare.
-# À lancer sous baptiste : sudo -n -u baptiste -H bash paseo-verifier.sh ...
+# À lancer sous le compte non root qui possède le worktree : sudo -n -u <compte> -H bash paseo-verifier.sh ...
 #
 # Usage :
 #   paseo-verifier.sh --worktree DOSSIER --base preprod
@@ -10,13 +10,15 @@
 #       [--verif "python3 -m unittest" --dossier-verif code]
 #       [--autorises chemin,chemin]           (fichiers ou dossiers que le ticket a le droit de toucher)
 #       [--pousse BRANCHE]                    (origin doit porter BRANCHE au même SHA que HEAD)
-#       [--depot-gh compte/depot]             (runs de CI de ce SHA, lus avec gh api)
+#       [--depot-gh compte/depot]             (contrôles de CI du SHA exact et contrôles requis de la base, gh api)
 #       [--main-sha SHA]                      (origin/main ne doit pas avoir bougé)
 #
 # Après une revue : --sha <SHA relu> sans --commits prouve que l'auditeur n'a rien modifié
 # (HEAD identique, arbre propre).
 #
-# Codes de sortie : 0 tout est bon, 1 au moins un ECHEC, 2 usage ou paramètre invalide.
+# Lignes : OK, AVIS, ECHEC (défaut constaté) et INCOMPLET (rien de prouvé : CI absente, en attente, neutre,
+# ignorée, annulée, périmée, illisible...). Seul un RESULTAT 0 prouve le succès.
+# Codes de sortie : 0 tout est bon, 1 au moins un ECHEC ou INCOMPLET, 2 usage ou paramètre invalide.
 
 set -uo pipefail
 DIR_SCRIPT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -56,6 +58,12 @@ valider_ref "--base" "$base"
 [ -z "$main_sha" ] || valider_sha "--main-sha" "$main_sha"
 [ -z "$dossier_verif" ] || valider_chemin_relatif "$dossier_verif"
 [ -z "$verif" ] || valider_commande "--verif" "$verif"
+permis=()
+if [ -n "$autorises" ]; then
+  IFS=',' read -r -a permis <<< "$autorises"
+  for p in "${permis[@]}"; do valider_chemin_relatif "$p"; done
+fi
+incomplet() { printf 'INCOMPLET %s\n' "$*"; NB_ECHECS=$((NB_ECHECS + 1)); }
 # Après une revue, --sha seul : pas de comptage de commits.
 [ -z "$sha" ] || [ "$commits_donnes" -eq 1 ] || commits=-1
 
@@ -63,7 +71,9 @@ if ! racine="$(git -C "$wt" rev-parse --show-toplevel 2>/dev/null)"; then
   echec "$wt n'est pas un dépôt git lisible par $(id -un)"
   printf 'RESULTAT %s ECHEC(S)\n' "$NB_ECHECS"; exit 1
 fi
-head_sha="$(git -C "$racine" rev-parse HEAD)"
+if ! head_sha="$(git -C "$racine" rev-parse --verify HEAD 2>/dev/null)"; then
+  echec "HEAD illisible dans $racine"; printf 'RESULTAT %s ECHEC(S)\n' "$NB_ECHECS"; exit 1
+fi
 ok "worktree : $racine ; branche $(git -C "$racine" branch --show-current) ; HEAD ${head_sha:0:12}"
 
 # --- Base ----------------------------------------------------------------------
@@ -83,34 +93,42 @@ if [ -n "$sha" ]; then
     *) echec "HEAD ${head_sha:0:12} différent du SHA relu $sha" ;;
   esac
 fi
-etat="$(git -C "$racine" status --porcelain)"
-if [ -z "$etat" ]; then ok "git status vide"
-else echec "arbre non propre : $(printf '%s' "$etat" | head -n 5 | tr '\n' ';')"; fi
+controler_arbre() {   # $1 : préfixe du message
+  local etat
+  if ! etat="$(git -C "$racine" status --porcelain)"; then echec "${1}git status impossible"
+  elif [ -z "$etat" ]; then ok "${1}git status vide"
+  else echec "${1}arbre non propre : $(printf '%s' "$etat" | head -n 5 | tr '\n' ';')"; fi
+}
+controler_arbre ""
 
 # --- Commits -------------------------------------------------------------------
 if [ "$commits" -ge 0 ]; then
-  n="$(git -C "$racine" rev-list --count "$base_ref..HEAD")"
-  if [ "$n" -eq "$commits" ]; then ok "rev-list $base..HEAD = $n commit(s)"
+  if ! n="$(git -C "$racine" rev-list --count "$base_ref..HEAD")"; then echec "rev-list $base..HEAD impossible"
+  elif [ "$n" -eq "$commits" ]; then ok "rev-list $base..HEAD = $n commit(s)"
   else echec "rev-list $base..HEAD = $n commit(s), attendu $commits"; fi
 fi
-if git -C "$racine" log --format=%B "$base_ref..HEAD" | grep -Eiq '\b(close[sd]?|fix(e[sd])?|resolve[sd]?)[[:space:]]+#[0-9]+'; then
+if ! messages="$(git -C "$racine" log --format=%B "$base_ref..HEAD")"; then
+  echec "git log $base..HEAD impossible"
+elif printf '%s\n' "$messages" | grep -Eiq '\b(close[sd]?|fix(e[sd])?|resolve[sd]?)[[:space:]]+#[0-9]+'; then
   echec "un message de commit contient Closes/Fixes/Resolves #N"
 else
   ok "aucun Closes/Fixes/Resolves dans les messages"
 fi
 
 # --- Fichiers touchés -------------------------------------------------------------
-mapfile -t touches < <(git -C "$racine" diff --name-only "$base_ref...HEAD")
-if [ "${#touches[@]}" -gt 0 ]; then
+# --no-renames : un fichier renommé compte sous son ancien ET son nouveau nom.
+touches=()
+if ! liste="$(git -C "$racine" diff --no-renames --name-only "$base_ref...HEAD")"; then
+  echec "git diff $base...HEAD impossible : périmètre non contrôlé"
+elif [ -n "$liste" ]; then
+  mapfile -t touches <<< "$liste"
   ok "fichiers touchés (${#touches[@]}) : ${touches[*]}"
 fi
-if [ -n "$autorises" ]; then
-  IFS=',' read -r -a permis <<< "$autorises"
+if [ "${#permis[@]}" -gt 0 ]; then
   hors=0
   for f in "${touches[@]}"; do
     admis=0
     for p in "${permis[@]}"; do
-      valider_chemin_relatif "$p"
       p="${p%/}"
       if [ "$f" = "$p" ] || [[ "$f" == "$p"/* ]]; then admis=1; break; fi
     done
@@ -127,9 +145,15 @@ if [ -n "$verif" ]; then
     derniere="$(printf '%s\n' "$sortie" | awk 'NF {l=$0} END {print l}')"
     if [ "$code" -eq 0 ]; then ok "tests : code 0, dernière ligne \"$derniere\""
     else echec "tests : code $code, dernière ligne \"$derniere\""; fi
+    # Les tests ne doivent rien changer : HEAD et arbre (donc périmètre) recontrôlés après eux.
+    apres="$(git -C "$racine" rev-parse --verify HEAD 2>/dev/null)"
+    [ "$apres" = "$head_sha" ] || echec "après les tests : HEAD ${apres:0:12} différent de ${head_sha:0:12}"
+    controler_arbre "après les tests : "
   else
     echec "dossier de vérification absent : ${dossier_verif:-.}"
   fi
+else
+  avis "tests non lancés (--verif absent) : rien n'est prouvé sur les tests"
 fi
 
 # --- Ce qui est sur GitHub ------------------------------------------------------------
@@ -147,16 +171,35 @@ if [ -n "$main_sha" ]; then
   esac
 fi
 if [ -n "$depot_gh" ]; then
-  if resume="$(gh api "repos/$depot_gh/actions/runs?head_sha=$head_sha" \
-      --jq '"\(.total_count) run(s) : " + ([.workflow_runs[] | "\(.name)=\(.status)/\(.conclusion // "-")"] | join(", "))' 2>&1)"; then
-    case "$resume" in
-      "0 run"*) avis "CI de ${head_sha:0:12} : aucun run à $(date -u +%H:%M) UTC (ne pas conclure \"absente\" avant 15 min)" ;;
-      *failure*|*cancelled*|*timed_out*) echec "CI de ${head_sha:0:12} : $resume" ;;
-      *in_progress*|*queued*) avis "CI de ${head_sha:0:12} : $resume" ;;
-      *) ok "CI de ${head_sha:0:12} : $resume" ;;
-    esac
+  # Contrôles du SHA exact (check-runs : chaque job d'Actions et chaque application). Vert = tous
+  # "completed/success". Échec = failure, timed_out, startup_failure. Tout le reste = INCOMPLET.
+  if ! json="$(gh api "repos/$depot_gh/commits/$head_sha/check-runs?per_page=100" 2>/dev/null)" \
+     || ! runs="$(printf '%s' "$json" | jq -r '.check_runs[] | "\(.name)\t\(.status)\t\(.conclusion // "-")"' 2>/dev/null)"; then
+    incomplet "CI de ${head_sha:0:12} illisible (gh api ou réponse inattendue) : rien n'est prouvé"
+  elif [ -z "$runs" ]; then
+    incomplet "CI de ${head_sha:0:12} : aucun contrôle à $(date -u +%H:%M) UTC (ne pas conclure \"absente\" avant 15 min)"
   else
-    avis "CI illisible (gh api) : ${resume:0:120}"
+    resume="$(printf '%s\n' "$runs" | awk -F'\t' '{printf "%s%s=%s/%s", NR > 1 ? ", " : "", $1, $2, $3}')"
+    if printf '%s\n' "$runs" | awk -F'\t' '$3 ~ /^(failure|timed_out|startup_failure)$/ {e = 1} END {exit !e}'; then
+      echec "CI de ${head_sha:0:12} : $resume"
+    elif printf '%s\n' "$runs" | awk -F'\t' '$2 != "completed" || $3 != "success" {e = 1} END {exit !e}'; then
+      incomplet "CI de ${head_sha:0:12} non verte : $resume"
+    else
+      ok "CI de ${head_sha:0:12} : $resume"
+    fi
+    # Contrôles requis par les règles de la base : chacun présent et vert sur ce SHA.
+    if ! regles="$(gh api "repos/$depot_gh/rules/branches/$base" 2>/dev/null)" \
+       || ! requis="$(printf '%s' "$regles" | jq -r '[.[] | select(.type == "required_status_checks") | .parameters.required_status_checks[].context] | unique | .[]' 2>/dev/null)"; then
+      incomplet "contrôles requis de $base illisibles (gh api rules) : non vérifiés"
+    elif [ -z "$requis" ]; then
+      avis "aucun contrôle requis déclaré par les règles de $base (protection de branche classique non lue)"
+    else
+      manquants="$(printf '%s\n' "$requis" | while IFS= read -r c; do
+        printf '%s\n' "$runs" | awk -F'\t' -v c="$c" '$1 == c && $2 == "completed" && $3 == "success" {t = 1} END {exit !t}' || printf '%s ' "$c"
+      done)"
+      if [ -z "$manquants" ]; then ok "contrôles requis présents et verts : $(printf '%s' "$requis" | tr '\n' ' ')"
+      else incomplet "contrôles requis absents ou non verts sur ${head_sha:0:12} : $manquants"; fi
+    fi
   fi
 fi
 

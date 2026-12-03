@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
 # paseo-preflight.sh : contrôles avant de lancer des agents Paseo sur un ou plusieurs tickets.
-# Ne modifie rien, sauf avec --avancer (git merge --ff-only de la base, sur la base propre).
-# À lancer sous baptiste : sudo -n -u baptiste -H bash paseo-preflight.sh ...
+# Ne modifie rien : sans --avancer, le SHA distant est lu par git ls-remote (aucun fetch, aucune référence
+# ni index modifiés). Avec --avancer : git fetch de la base puis merge --ff-only, seulement si la base est
+# la branche courante et propre, puis contrôle du SHA final.
+# À lancer sous le compte non root qui possède le dépôt : sudo -n -u <compte> -H bash paseo-preflight.sh ...
 #
 # Usage :
 #   paseo-preflight.sh --depot DOSSIER [--base preprod] [--avancer] [--sans-reseau]
@@ -9,11 +11,12 @@
 #       [--perimetre NOM=chemin,chemin ...]   (un par ticket, au moins deux pour tester l'intersection)
 #       [--modele fournisseur/modele ...]     (ex. claude/claude-opus-5-5, codex/gpt-6.2-sol)
 #       [--paseo]                              (le démon répond)
-#       [--demande-explicite]                  (mode autonome : l'utilisateur a demandé paseo-execution)
+#       [--demande-explicite]                  (mode autonome : l'utilisateur a demandé paseo-execution ;
+#                                               la session doit aussi porter PASEO_EXEC_AUTONOME=1)
 #
-# Refuse (code 3) dans une session déléguée ou de contexte indéterminé : voir paseo-contexte.sh.
-# Contrôles : contexte, dépôt et base, retard sur origin, commande de vérification trouvée (python3 et non
-# python), périmètres de fichiers disjoints, démon et modèles Paseo.
+# Refuse (code 3) dans une session déléguée, indéterminée ou autonome non activée : voir paseo-contexte.sh.
+# Contrôles : contexte, concurrence (avant tout Git), dépôt et base, base égale à origin (sinon pas prêt),
+# commande de vérification trouvée (python3 et non python), périmètres disjoints, démon et modèles Paseo.
 #
 # Codes de sortie : 0 tout est bon, 1 au moins un ECHEC, 2 usage ou paramètre invalide,
 # 3 orchestration interdite dans ce contexte.
@@ -64,7 +67,11 @@ if ! racine="$(git -C "$depot" rev-parse --show-toplevel 2>/dev/null)"; then
   printf 'RESULTAT %s ECHEC(S)\n' "$NB_ECHECS"; exit 1
 fi
 ok "dépôt : $racine"
-[ "${CONTEXTE_MODE:-}" != "autonome" ] || verifier_pas_de_concurrence
+# Jamais deux orchestrations : chaque mode contrôle les agents actifs de l'autre, avant tout Git.
+if [ "${CONTEXTE_MODE:-}" = "autonome" ]; then verifier_pas_de_concurrence hermes; else verifier_pas_de_concurrence autonome; fi
+if [ "$NB_ECHECS" -gt 0 ]; then
+  printf 'RESULTAT %s ECHEC(S) (arrêt avant tout contrôle Git : rien n a été lu ni modifié)\n' "$NB_ECHECS"; exit 1
+fi
 
 if git -C "$racine" rev-parse --verify --quiet "refs/heads/$base^{commit}" >/dev/null; then
   ok "base locale $base = $(git -C "$racine" rev-parse --short "refs/heads/$base")"
@@ -72,43 +79,45 @@ else
   echec "la branche $base n'existe pas en local"
 fi
 
+distant() { git -C "$racine" ls-remote --exit-code origin "refs/heads/$base" 2>/dev/null | awk 'NR == 1 {print $1}'; }
+
 if [ "$reseau" -eq 1 ]; then
-  if git -C "$racine" fetch --quiet origin "$base" 2>/dev/null; then
-    distante="$(git -C "$racine" rev-parse --verify --quiet "refs/remotes/origin/$base^{commit}" || true)"
-    locale="$(git -C "$racine" rev-parse --verify --quiet "refs/heads/$base^{commit}" || true)"
-    if [ -z "$distante" ]; then
-      echec "origin/$base introuvable"
-    elif [ "$distante" = "$locale" ]; then
-      ok "$base local égal à origin/$base"
-    elif git -C "$racine" merge-base --is-ancestor "$locale" "$distante"; then
-      retard="$(git -C "$racine" rev-list --count "$locale..$distante")"
-      branche_courante="$(git -C "$racine" branch --show-current)"
-      if [ "$avancer" -eq 1 ] && [ "$branche_courante" = "$base" ] \
-         && [ -z "$(git -C "$racine" status --porcelain)" ]; then
-        if git -C "$racine" merge --ff-only --quiet "origin/$base"; then
-          ok "$base avancé de $retard commit(s) (ff-only)"
-        else
-          echec "ff-only a échoué"
-        fi
-      else
-        avis "$base local en retard de $retard commit(s) : git merge --ff-only origin/$base (--avancer le fait si $base est l'arbre courant et propre)"
-      fi
-    elif git -C "$racine" merge-base --is-ancestor "$distante" "$locale"; then
-      avancee="$(git -C "$racine" rev-list --count "$distante..$locale")"
-      avis "$base local en avance de $avancee commit(s) sur origin : non poussé"
+  locale="$(git -C "$racine" rev-parse --verify --quiet "refs/heads/$base^{commit}" || true)"
+  distante="$(distant)"
+  if [ -z "$distante" ]; then
+    echec "origin/$base illisible par ls-remote (réseau, droits, remote ou branche absents) : état inconnu"
+  elif [ -n "$locale" ] && [ "$distante" = "$locale" ]; then
+    ok "$base local égal à origin/$base (${distante:0:12}, ls-remote, sans fetch)"
+  elif [ "$avancer" -eq 0 ]; then
+    if [ -n "$locale" ] && git -C "$racine" cat-file -e "$distante^{commit}" 2>/dev/null \
+       && git -C "$racine" merge-base --is-ancestor "$distante" "$locale"; then
+      echec "$base local ${locale:0:12} différent de origin/$base ${distante:0:12} : en avance, non poussé"
     else
-      echec "$base local et origin/$base ont divergé : décision humaine"
+      echec "$base local ${locale:0:12} différent de origin/$base ${distante:0:12} : en retard ou divergé, relancer avec --avancer"
     fi
-    defaut="$(git -C "$racine" ls-remote --symref origin HEAD 2>/dev/null | sed -n 's|^ref: refs/heads/\([^[:space:]]*\)[[:space:]]*HEAD$|\1|p')"
-    if [ -n "$defaut" ]; then
-      if [ "$defaut" = "main" ]; then ok "branche par défaut du dépôt distant : main"
-      else echec "branche par défaut du dépôt distant : $defaut (attendu : main)"; fi
-    fi
+  elif [ "$(git -C "$racine" branch --show-current)" != "$base" ] || [ -n "$(git -C "$racine" status --porcelain)" ]; then
+    echec "--avancer demande que $base soit la branche courante et l'arbre propre : rien n'est modifié"
+  elif ! git -C "$racine" fetch --quiet origin "$base"; then
+    echec "git fetch origin $base impossible"
+  elif git -C "$racine" merge-base --is-ancestor "$locale" "refs/remotes/origin/$base"; then
+    retard="$(git -C "$racine" rev-list --count "$locale..refs/remotes/origin/$base")"
+    if git -C "$racine" merge --ff-only --quiet "refs/remotes/origin/$base"; then ok "$base avancé de $retard commit(s) (ff-only)"
+    else echec "ff-only a échoué"; fi
   else
-    echec "git fetch origin $base impossible (réseau, droits ou remote absent)"
+    echec "$base local et origin/$base ont divergé (ou $base en avance) : décision humaine"
+  fi
+  if [ "$avancer" -eq 1 ] && [ "$NB_ECHECS" -eq 0 ]; then
+    final="$(git -C "$racine" rev-parse --verify --quiet "refs/heads/$base^{commit}" || true)"
+    if [ -n "$final" ] && [ "$final" = "$(distant)" ]; then ok "$base final égal à origin/$base (${final:0:12})"
+    else echec "$base final ${final:0:12} différent de origin/$base après --avancer"; fi
+  fi
+  defaut="$(git -C "$racine" ls-remote --symref origin HEAD 2>/dev/null | sed -n 's|^ref: refs/heads/\([^[:space:]]*\)[[:space:]]*HEAD$|\1|p')"
+  if [ -n "$defaut" ]; then
+    if [ "$defaut" = "main" ]; then ok "branche par défaut du dépôt distant : main"
+    else echec "branche par défaut du dépôt distant : $defaut (attendu : main)"; fi
   fi
 else
-  avis "réseau ignoré (--sans-reseau) : retard sur origin non contrôlé"
+  avis "réseau ignoré (--sans-reseau) : base distante NON contrôlée, ne pas annoncer la base à jour"
 fi
 
 # --- Commande de vérification -------------------------------------------------

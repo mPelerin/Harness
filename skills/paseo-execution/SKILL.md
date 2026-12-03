@@ -16,14 +16,15 @@ pas un profil par rôle.
 
 ## Quand ne pas l'utiliser
 - Une carte kanban Hermès (profil codeur) : skill nuit.
-- Les commandes Paseo en détail, les pièges `gh` et la chaîne complète : skill `pilotage-agents-paseo`.
+- Les commandes Paseo en détail, les pièges `gh` et la chaîne complète : le skill de pilotage Paseo propre à
+  l'orchestrateur (par exemple `pilotage-agents-paseo`, rangé dans le profil Hermès qui orchestre, pas dans ce dépôt).
 - Fusionner, fermer un ticket, mettre en ligne : skill livrer, portes 2 et 3, à l'utilisateur seul.
 
 ## Réutilisé, rien de recréé
-`feature`, `livrer`, `revue`, `verifier` (méthode et portes), `pilotage-agents-paseo` (commandes),
-`docs/modeles.md` (niveaux de modèles), `methode/portes.md`, `pre-vol.sh` (prérequis du ticket).
-Neuf ici : 7 scripts, 3 briefs, 1 matrice. Tout s'exécute sous baptiste :
-`sudo -n -u baptiste -H bash <chemin>/scripts/<script>.sh ...` (les scripts refusent root).
+`feature`, `livrer`, `revue`, `verifier` (méthode et portes), le skill de pilotage Paseo de l'orchestrateur
+s'il existe (commandes), `docs/modeles.md` (niveaux de modèles), `methode/portes.md`, `pre-vol.sh` (prérequis).
+Neuf ici : 8 scripts, 3 briefs, 1 matrice, 2 références. Tout s'exécute sous le compte non root qui possède
+les dépôts : `sudo -n -u <compte> -H bash <chemin>/scripts/<script>.sh ...` (les scripts refusent root).
 
 ## Deux modes, jamais ensemble
 Disponible ne veut pas dire activé. `scripts/paseo-contexte.sh` donne le mode, lu dans l'environnement Paseo
@@ -33,20 +34,28 @@ Disponible ne veut pas dire activé. `scripts/paseo-contexte.sh` donne le mode, 
 | Contexte | Orchestrer ? |
 | --- | --- |
 | **Orchestré** : session Hermès (mode principal). Hermès délègue, Claude Code développe, Codex relit. | Oui |
-| **Autonome** : l'utilisateur a lancé Claude Code lui-même et demande `paseo-execution`. | Oui, avec `--demande-explicite` |
+| **Autonome** : l'utilisateur a lancé Claude Code lui-même avec `PASEO_EXEC_AUTONOME=1` et demande `paseo-execution`. | Oui : activation ET `--demande-explicite`, sans orchestration Hermès active |
 | **Délégué** : agent Claude ou Codex lancé par Paseo ou par Hermès (dev, PR, revue). | Non |
-| **Indéterminé** : chaîne de processus illisible. | Non |
+| **Indéterminé** : chaîne de processus illisible, ou toute erreur de classement. | Non |
 
-- Un agent délégué ne lance, ne relance et ne planifie aucun agent : il rend son résultat au pilote.
-- Orchestré : chaque agent porte `--label harness-orchestre=hermes` (autonome : `harness-orchestre=autonome`). En mode
-  autonome, le préflight refuse s'il reste un agent ouvert avec le label hermes : jamais deux orchestrations en même temps.
+- Un agent délégué ne lance, ne relance, ne planifie ni ne modifie aucun agent : il rend son résultat au pilote.
+- Activation du mode autonome : l'utilisateur lance sa session avec `PASEO_EXEC_AUTONOME=1 claude`. Le crochet
+  lit cette variable dans l'environnement de la session ; sans elle, autonome = refus.
+- Chaque agent porte `--label harness-orchestre=hermes` (orchestré) ou `harness-orchestre=autonome`. Au lancement,
+  le préflight et le crochet regardent les agents de l'autre mode : `initializing` ou `running` = orchestration
+  active, refus ; `idle` et `closed` ne bloquent pas ; `error`, autre statut ou liste illisible = ambigu, refus.
+  Si ce contrôle échoue, le préflight s'arrête avant tout Git.
 - Les deux modes suivent les mêmes règles : Harness, Ponytail, portes humaines. Seul l'orchestrateur choisit les modèles.
-- Crochet Claude Code (`paseo-contexte.sh --hook-claude`) : bloque `paseo run|send|schedule...` et les outils MCP
-  `mcp__paseo__create_agent|send_agent_prompt|create_schedule|create_heartbeat|create_workspace` en contexte délégué
-  ou indéterminé ; la consultation (`ls`, `logs`, `inspect`, `list_agents`...) et le mode autonome passent. C'est un
-  réglage de `~/.claude/settings.json`, à valider par l'utilisateur : `paseo-installer-crochet.sh --essai`, puis sans
-  `--essai` (sauvegarde, aucun doublon, `--retirer` pour l'enlever). Garde-fou contre l'erreur, pas une frontière de
-  sécurité : ni Codex, ni `send_terminal_keys`, ni `run_schedule_once` ne sont couverts.
+- Crochet (`paseo-contexte.sh --hook-claude`, classement par `paseo-crochet.py`) : refuse hors contexte permis
+  tout lancement, envoi, planification ou modification d'agent, CLI (`paseo run|send|schedule|terminal send-keys|agent ...`,
+  y compris sous `bash -c`, `sudo -u`, `env`, `xargs`, `$(...)`) et MCP (`create_agent`, `run_schedule_once`,
+  `send_terminal_keys`, `kill_agent`... : tout outil `mcp__paseo__` hors consultation). La consultation (`ls`, `logs`,
+  `inspect`, `status`, `wait`, `provider ls|models`, `list_*`) et le reste de Bash passent. Entrée illisible ou
+  crochet en erreur = refus. Réglage de `~/.claude/settings.json`, à valider par l'utilisateur :
+  `paseo-installer-crochet.sh --essai`, puis sans `--essai` (sauvegarde, aucun doublon, `--retirer` n'enlève que
+  ce crochet). Codex : `paseo-installer-crochet.sh --codex` écrit le bloc sur la sortie standard, rien d'autre.
+- Garde-fou contre l'erreur, pas une frontière de sécurité. Voies non fermées, garanties de l'auditeur Codex et
+  points d'arbitrage : `references/limites-antirecursion.md`.
 
 ## Étapes
 1. **Lire l'existant.** AGENTS.md du projet, ticket (`gh issue view N --json title,body`, sans `--json` l'erreur
@@ -56,9 +65,9 @@ Disponible ne veut pas dire activé. `scripts/paseo-contexte.sh` donne le mode, 
    Les périmètres de deux tickets doivent être disjoints, README, AGENTS.md et workflows compris.
 3. **Choisir les modèles** dans `references/matrice-roles-modeles.md`, sans créer d'autre table.
 4. **Écrire les briefs** depuis `templates/` dans un dossier de passage `install -d -m 755 /tmp/<mission>`
-   (baptiste doit pouvoir les lire, jamais 777 : approbation assurée). Ce dossier est à root : les sorties des
-   commandes sous baptiste (JSON de `run`, fichier de `paseo-mesures.py`) vont dans un sous-dossier
-   `install -d -m 755 -o baptiste -g baptiste <dossier>/sortie`. Remplir chaque `{{CHAMP}}`. Les cas limites sont choisis pour CE ticket :
+   (le compte d'exécution doit pouvoir les lire, jamais 777 : approbation assurée). Si ce dossier est à root,
+   les sorties des commandes sous ce compte (JSON de `run`, fichier de `paseo-mesures.py`) vont dans un
+   sous-dossier `install -d -m 755 -o <compte> -g <compte> <dossier>/sortie`. Remplir chaque `{{CHAMP}}`. Les cas limites sont choisis pour CE ticket :
    n'écrire que ceux qui peuvent réellement casser sa fonction, pas une liste fixe.
 5. **Lancer le dev.** `paseo run --no-wait --json --provider ... --mode auto --cwd D --new-workspace worktree
    --worktree-mode branch-off --new-branch N-mots --base preprod --worktree-slug N-mots
@@ -101,10 +110,18 @@ développement ou de tests manuels. Pas un terminal par agent : un agent a déj�
 - `paseo terminal kill ID` à la fin de la mission, sans exception.
 
 ## Approbations
-Le mode Smart d'Hermès (`approvals.mode: smart`, imposé dans `/etc/hermes/config.yaml`) évalue les commandes
+Le mode Smart d'Hermès (`approvals.mode: smart`, imposé par la configuration gérée d'Hermès) évalue les commandes
 du pilote. Les scripts évitent ce qui déclenchait une demande : pas de `rm -rf`, pas d'`export` git, pas de
 heredoc, pas de dossier world-writable. Si une commande est bloquée, ne pas la reformuler : s'arrêter, dire ce
 qui est fait et ce qui reste, poser une seule question.
+
+## Distribution et mise à jour
+Une seule source : `skills/paseo-execution` du moteur installé. `installer.sh` le relie dans `~/.claude/skills`,
+Hermès le lit par `skills.external_dirs`. Le crochet pointe vers le chemin du moteur installé. Mise à jour sans
+changer de branche : dans le clone installé, sur `main` propre, `git fetch origin` puis `git merge --ff-only
+origin/main`. Si ce clone a des commits ou des modifications locales, ne pas les écraser : cloner à côté,
+relancer `installer.sh` de ce clone (il remplace les liens et met de côté l'ancien), puis
+`paseo-installer-crochet.sh --essai` et sans `--essai` pour repointer le crochet. Détail : `docs/skills.md`.
 
 ## Point d'arrêt
 La demande de fusion est ouverte en brouillon vers `preprod`, la CI est lue, la revue est rendue. Porte 2 à

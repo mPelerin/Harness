@@ -4,20 +4,20 @@ Pour une mission qui demande seulement qu'un agent inspecte le code et lance les
 changer au dépôt : pas de worktree, pas de PR, pas de revue. Une seule session.
 
 ## Avant
-1. Contexte : `sudo -n -u baptiste -H bash <skill>/scripts/paseo-contexte.sh` doit dire "orchestré".
-2. Git du dépôt, toujours sous baptiste (`git -C D`), en lecture : `status --porcelain=v1 -b`,
+1. Contexte : `sudo -n -u <compte> -H bash <skill>/scripts/paseo-contexte.sh` doit dire "orchestré".
+2. Git du dépôt, toujours sous le compte d'exécution (`git -C D`), en lecture : `status --porcelain=v1 -b`,
    `rev-parse HEAD preprod main`, `for-each-ref --format='%(refname) %(objectname)'` (sauvé dans un fichier
    `/tmp/...`), `worktree list`, `ls-remote origin refs/heads/preprod refs/heads/main`.
 3. Ne pas lancer `paseo-preflight.sh --avancer` : il met à jour des références. Contrôler à la main
-   fournisseurs et modèle (`paseo provider models codex`), et l'absence d'agent ouvert
+   fournisseurs et modèle (`paseo provider models codex`), et l'absence d'agent actif, statut `initializing` ou `running`
    (`paseo ls -g --label harness-orchestre=hermes --json`).
 4. SHA local différent du SHA distant (`ls-remote`) : tester le SHA local, le dire en tête du compte rendu,
    ne rien synchroniser. Un `[behind N]` dans `status -b` est la trace d'une référence distante locale périmée.
 
 ## Copie jetable
-- `install -d -m 755 /tmp/<mission>` puis `install -d -m 755 -o baptiste -g baptiste /tmp/<mission>/sortie /tmp/<mission>/src`.
+- `install -d -m 755 /tmp/<mission>` puis `install -d -m 755 -o <compte> -g <compte> /tmp/<mission>/sortie /tmp/<mission>/src`.
 - `git -C D archive --format=tar SHA -o /tmp/<mission>/sortie/src.tar`, puis `tar -xf ... -C /tmp/<mission>/src`
-  (sous baptiste). `git archive` ne touche ni index ni références.
+  (sous ce compte). `git archive` ne touche ni index ni références.
 - Cette copie n'est pas un dépôt : écrire dans le brief "aucune commande Git".
 - Utiliser la copie même quand le checkout est propre et égal au SHA : c'est ce qui garantit zéro écriture dans le dépôt.
 

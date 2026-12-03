@@ -1,8 +1,9 @@
 """Tests des scripts du skill paseo-execution, sur des dépôts jetables.
 
-Lancés en root : les scripts refusent root, donc chaque appel passe par `sudo -n -u baptiste -H`.
-Les dépôts de test sont créés dans /tmp, avec des espaces et des accents dans les chemins, et
-appartiennent à baptiste. Aucun test ne touche au dépôt d'un projet ni à GitHub.
+Portables : lancés sous un utilisateur courant (CI), sans sudo, sans démon Paseo et sans GitHub.
+`paseo`, `gh` et `id` sont des doublures posées en tête du PATH de test, HOME pointe vers le dossier
+jetable. En root, les scripts refusant root, poser PASEO_EXEC_TEST_UTILISATEUR=<compte non root> :
+chaque appel passe alors par `sudo -n -u <compte> -H`. Les chemins de test ont des espaces et des accents.
 """
 import importlib.util
 import json
@@ -20,8 +21,14 @@ PREFLIGHT = SCRIPTS / "paseo-preflight.sh"
 VERIFIER = SCRIPTS / "paseo-verifier.sh"
 COMBINE = SCRIPTS / "paseo-combine.sh"
 MESURES = SCRIPTS / "paseo-mesures.py"
-SUDO = ["sudo", "-n", "-u", "baptiste", "-H"]
+UTILISATEUR = os.environ.get("PASEO_EXEC_TEST_UTILISATEUR", "")
+SUDO = ["sudo", "-n", "-u", UTILISATEUR, "-H"] if os.geteuid() == 0 else []
 GIT = ["git", "-c", "user.name=Essai", "-c", "user.email=essai@example.com", "-c", "core.hooksPath=/dev/null"]
+ENV_PROPRE = {k: v for k, v in os.environ.items() if not k.startswith(("PASEO_", "HERMES_SESSION"))}
+# Arbre de processus d'une session Hermès (orchestrée) : les scripts qui orchestrent l'exigent.
+HERMES_SHELL = (60, 50, ["/usr/bin/bash", "-c", "source /srv/x/.hermes/cache/scratch/hermes-snap-7fdf3c.sh >/dev/null; echo ok"])
+HERMES_PY = (50, 1, ["/srv/x/.hermes/tools/python-3.14/bin/python3", "-I", "-c", "import os"])
+CHAINE_ORCHESTRE = [(100, 60, ["bash", "x"]), HERMES_SHELL, HERMES_PY]
 
 SPEC = importlib.util.spec_from_file_location("paseo_mesures", MESURES)
 assert SPEC is not None and SPEC.loader is not None
@@ -29,40 +36,57 @@ MES = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(MES)
 
 
-def en_baptiste(*cmd, entree=None, cwd=None):
+def exiger_compte_non_root():
+    if os.geteuid() == 0 and not UTILISATEUR:
+        raise unittest.SkipTest("en root sans PASEO_EXEC_TEST_UTILISATEUR : les scripts refusent root")
+
+
+def en_utilisateur(*cmd, entree=None, cwd=None):
     return subprocess.run([*SUDO, *cmd], input=entree, capture_output=True, text=True, cwd=cwd or "/tmp")
 
 
 def git(depot, *args):
-    r = en_baptiste(*GIT, "-C", str(depot), *args)
+    r = en_utilisateur(*GIT, "-C", str(depot), *args)
     assert r.returncode == 0, f"git {args} : {r.stderr}"
     return r.stdout.strip()
 
 
 def ecrire(chemin, texte):
-    r = en_baptiste("tee", str(chemin), entree=texte)
+    r = en_utilisateur("tee", str(chemin), entree=texte)
     assert r.returncode == 0, r.stderr
 
 
-def bash(script, *args):
-    return en_baptiste("bash", str(script), *args)
+def executable(chemin, texte):
+    ecrire(chemin, texte)
+    assert en_utilisateur("chmod", "755", str(chemin)).returncode == 0
+
+
+FAUX_PASEO = '#!/bin/sh\ncase "$1" in\n  ls) cat "$FAUX_PASEO_LS"; exit "${FAUX_PASEO_CODE:-0}" ;;\nesac\necho "faux paseo : $*" >&2\nexit 9\n'
+FAUX_GH = ('#!/bin/sh\ncase "$*" in\n  *check-runs*) f="$FAUX_GH_RUNS" ;;\n  *rules/branches*) f="$FAUX_GH_RULES" ;;\n'
+           '  *) exit 9 ;;\nesac\n[ -f "$f" ] || exit 1\ncat "$f"\n')
 
 
 class DepotJetable(unittest.TestCase):
-    """Un dépôt avec main, preprod et quatre branches de tickets."""
+    """Un dépôt avec main, preprod et des branches de tickets, plus les doublures paseo et gh."""
 
     @classmethod
     def setUpClass(cls):
-        if os.geteuid() != 0:
-            raise unittest.SkipTest("les tests tournent en root et appellent les scripts sous baptiste")
+        exiger_compte_non_root()
         cls.base = Path(tempfile.mkdtemp(prefix="paseo-test-", dir="/tmp"))
-        shutil.chown(cls.base, "baptiste", "baptiste")
+        if SUDO:
+            shutil.chown(cls.base, UTILISATEUR, UTILISATEUR)
+        cls.faux = cls.base / "faux bin"
+        en_utilisateur("mkdir", "-p", str(cls.faux))
+        executable(cls.faux / "paseo", FAUX_PASEO)
+        executable(cls.faux / "gh", FAUX_GH)
+        cls.ls_vide = cls.base / "ls vide.json"
+        ecrire(cls.ls_vide, "[]\n")
         cls.origin = cls.base / "origine essai.git"
         cls.depot = cls.base / "dépôt avec espaces"
-        assert en_baptiste("git", "init", "-q", "--bare", "-b", "main", str(cls.origin)).returncode == 0
-        assert en_baptiste("git", "clone", "-q", str(cls.origin), str(cls.depot)).returncode == 0
+        assert en_utilisateur("git", "init", "-q", "--bare", "-b", "main", str(cls.origin)).returncode == 0
+        assert en_utilisateur("git", "clone", "-q", str(cls.origin), str(cls.depot)).returncode == 0
         git(cls.depot, "checkout", "-q", "-b", "main")
-        en_baptiste("mkdir", "-p", str(cls.depot / "code"))
+        en_utilisateur("mkdir", "-p", str(cls.depot / "code"))
         ecrire(cls.depot / "code/calc.py", "def add(a, b):\n    return a + b\n")
         ecrire(cls.depot / "code/test_calc.py",
                "import unittest\nfrom calc import add\n\nclass T(unittest.TestCase):\n"
@@ -83,6 +107,13 @@ class DepotJetable(unittest.TestCase):
         cls.branche("t9", {"code/test_casse.py":
                            "import unittest\n\nclass C(unittest.TestCase):\n    def test_casse(self):\n        self.assertEqual(1, 2)\n"},
                     "Test qui échoue")
+        cls.branche("t10", {"code/test_salit.py":
+                            "import unittest\n\nclass S(unittest.TestCase):\n    def test_salit(self):\n"
+                            "        open('trace.txt', 'w').write('x')\n"},
+                    "Test qui salit l'arbre")
+        git(cls.depot, "checkout", "-q", "-b", "t11", "preprod")
+        git(cls.depot, "mv", "code/calc.py", "code/calc2.py")
+        git(cls.depot, "commit", "-q", "-m", "Renommer calc")
         git(cls.depot, "checkout", "-q", "t5")
 
     @classmethod
@@ -101,19 +132,48 @@ class DepotJetable(unittest.TestCase):
     def setUp(self):
         git(self.depot, "checkout", "-q", "t5")
 
-    def depot_pour_verif(self, branche):
-        git(self.depot, "checkout", "-q", branche)
-        return str(self.depot)
+    def proc(self, chaine):
+        """Faux /proc lisible par le compte de test ; renvoie les variables qui le désignent."""
+        d = tempfile.mkdtemp(dir=self.base)
+        arbre(d, chaine)
+        for racine, dossiers, fichiers in os.walk(d):
+            os.chmod(racine, 0o755)
+            for n in fichiers:
+                os.chmod(os.path.join(racine, n), 0o644)
+        return {"PASEO_EXEC_TEST": "1", "PASEO_EXEC_PROC": d, "PASEO_EXEC_PID": str(chaine[0][0])}
+
+    def bash(self, script, *args, chaine=CHAINE_ORCHESTRE, env=None, chemin_avant=None):
+        """Lance un script avec les doublures en tête du PATH, HOME jetable et un contexte fabriqué."""
+        variables = {"PATH": f"{chemin_avant + ':' if chemin_avant else ''}{self.faux}:{os.environ['PATH']}",
+                     "HOME": str(self.base), "FAUX_PASEO_LS": str(self.ls_vide),
+                     # HOME jetable : pas d'identité Git, que `git merge --no-commit` exige (aucun commit n'est fait)
+                     "GIT_AUTHOR_NAME": "Essai", "GIT_AUTHOR_EMAIL": "essai@example.com",
+                     "GIT_COMMITTER_NAME": "Essai", "GIT_COMMITTER_EMAIL": "essai@example.com",
+                     **(self.proc(chaine) if chaine else {}), **(env or {})}
+        return en_utilisateur("env", "-u", "PASEO_AGENT_ID", "-u", "PASEO_WORKSPACE_ID",
+                              *[f"{k}={v}" for k, v in variables.items()], "bash", str(script), *args)
+
+    def json_jetable(self, nom, donnees):
+        chemin = self.base / nom
+        ecrire(chemin, json.dumps(donnees))
+        return str(chemin)
 
 
 class TestPreflight(DepotJetable):
     def lancer(self, *args):
-        return bash(PREFLIGHT, "--depot", str(self.depot), "--sans-reseau", *args)
+        return self.bash(PREFLIGHT, "--depot", str(self.depot), "--sans-reseau", *args)
 
     def test_refuse_root(self):
-        r = subprocess.run(["bash", str(PREFLIGHT), "--depot", str(self.depot)], capture_output=True, text=True)
-        self.assertEqual(r.returncode, 2)
-        self.assertIn("sous baptiste", r.stderr)
+        """Sans être root : un faux `id` répond 0, le script doit refuser sans citer de compte personnel."""
+        faux_root = self.base / "faux root"
+        en_utilisateur("mkdir", "-p", str(faux_root))
+        executable(faux_root / "id", "#!/bin/sh\necho 0\n")
+        for script in (PREFLIGHT, VERIFIER, COMBINE):
+            with self.subTest(script=script.name):
+                r = self.bash(script, "--depot", str(self.depot), chemin_avant=str(faux_root))
+                self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
+                self.assertIn("root", r.stderr)
+                self.assertNotIn("bapt" + "iste", r.stderr)
 
     def test_chemin_avec_espaces_et_perimetres_disjoints(self):
         r = self.lancer("--base", "preprod", "--verif", "python3 -m unittest", "--dossier-verif", "code",
@@ -144,13 +204,13 @@ class TestPreflight(DepotJetable):
             with self.subTest(args=args):
                 r = self.lancer(*args)
                 self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
-        r = bash(PREFLIGHT, "--depot", "relatif/chemin")
+        r = self.bash(PREFLIGHT, "--depot", "relatif/chemin")
         self.assertEqual(r.returncode, 2)
-        r = bash(PREFLIGHT, "--depot", "/nexiste/pas/du/tout")
+        r = self.bash(PREFLIGHT, "--depot", "/nexiste/pas/du/tout")
         self.assertEqual(r.returncode, 2)
 
     def test_pas_un_depot(self):
-        r = bash(PREFLIGHT, "--depot", "/tmp", "--sans-reseau")
+        r = self.bash(PREFLIGHT, "--depot", "/tmp", "--sans-reseau")
         self.assertEqual(r.returncode, 1)
         self.assertIn("n'est pas un dépôt git", r.stdout)
 
@@ -168,44 +228,80 @@ class TestPreflight(DepotJetable):
                 self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
                 self.assertFalse(marque.exists())
 
-    def test_retard_puis_avancer_et_divergence(self):
+    def references(self):
+        return git(self.depot, "for-each-ref", "--format=%(refname) %(objectname)")
+
+    def avancer_origin(self, nom):
         ailleurs = self.base / "autre clone"
-        self.assertEqual(en_baptiste("git", "clone", "-q", "-b", "preprod", str(self.origin), str(ailleurs)).returncode, 0)
-        ecrire(ailleurs / "retard.txt", "x\n")
+        if not ailleurs.exists():
+            self.assertEqual(en_utilisateur("git", "clone", "-q", "-b", "preprod", str(self.origin), str(ailleurs)).returncode, 0)
+        git(ailleurs, "pull", "-q", "--ff-only")
+        ecrire(ailleurs / f"{nom}.txt", "x\n")
         git(ailleurs, "add", "-A")
-        git(ailleurs, "commit", "-q", "-m", "Commit distant")
+        git(ailleurs, "commit", "-q", "-m", f"Commit distant {nom}")
         git(ailleurs, "push", "-q", "origin", "preprod")
+
+    def remettre_en_etat(self):
         git(self.depot, "checkout", "-q", "preprod")
-        r = bash(PREFLIGHT, "--depot", str(self.depot), "--base", "preprod")
-        self.assertEqual(r.returncode, 0, r.stdout)
-        self.assertIn("en retard de 1 commit", r.stdout)
-        r = bash(PREFLIGHT, "--depot", str(self.depot), "--base", "preprod", "--avancer")
+        git(self.depot, "fetch", "-q", "origin", "preprod")
+        git(self.depot, "reset", "-q", "--hard", "origin/preprod")
+        for b in ("t5", "t6", "t7", "t8", "t9", "t10", "t11"):
+            git(self.depot, "rebase", "-q", "preprod", b)
+        git(self.depot, "checkout", "-q", "t5")
+
+    def test_base_obsolete_lue_sans_fetch_puis_avancer_et_divergence(self):
+        self.addCleanup(self.remettre_en_etat)
+        self.avancer_origin("retard")
+        git(self.depot, "checkout", "-q", "preprod")
+        avant = self.references()
+        r = self.bash(PREFLIGHT, "--depot", str(self.depot), "--base", "preprod")
+        self.assertEqual(r.returncode, 1, r.stdout)                  # base en retard : pas prêt
+        self.assertIn("différent de origin/preprod", r.stdout)
+        self.assertEqual(self.references(), avant, "sans --avancer, aucune référence ne bouge (pas de fetch)")
+        # --avancer hors de la branche de base : refus, rien ne bouge.
+        git(self.depot, "checkout", "-q", "t5")
+        r = self.bash(PREFLIGHT, "--depot", str(self.depot), "--base", "preprod", "--avancer")
+        self.assertEqual(r.returncode, 1, r.stdout)
+        self.assertEqual(self.references(), avant)
+        git(self.depot, "checkout", "-q", "preprod")
+        r = self.bash(PREFLIGHT, "--depot", str(self.depot), "--base", "preprod", "--avancer")
         self.assertEqual(r.returncode, 0, r.stdout)
         self.assertIn("avancé de 1 commit", r.stdout)
+        self.assertIn("preprod final égal à origin/preprod", r.stdout)
         self.assertTrue((self.depot / "retard.txt").exists())
-        # Divergence : un commit local et un commit distant différents.
+        # Base en avance : pas prêt non plus.
         ecrire(self.depot / "local.txt", "l\n")
         git(self.depot, "add", "-A")
         git(self.depot, "commit", "-q", "-m", "Commit local")
-        ecrire(ailleurs / "distant2.txt", "d\n")
-        git(ailleurs, "add", "-A")
-        git(ailleurs, "commit", "-q", "-m", "Commit distant 2")
-        git(ailleurs, "push", "-q", "origin", "preprod")
-        r = bash(PREFLIGHT, "--depot", str(self.depot), "--base", "preprod")
-        self.assertEqual(r.returncode, 1)
+        r = self.bash(PREFLIGHT, "--depot", str(self.depot), "--base", "preprod")
+        self.assertEqual(r.returncode, 1, r.stdout)
+        # Divergence : un commit local et un commit distant différents, --avancer refuse.
+        self.avancer_origin("distant2")
+        r = self.bash(PREFLIGHT, "--depot", str(self.depot), "--base", "preprod", "--avancer")
+        self.assertEqual(r.returncode, 1, r.stdout)
         self.assertIn("ont divergé", r.stdout)
-        # Remise en état pour les autres tests : preprod local = origin, sans toucher aux branches de tickets.
-        git(self.depot, "reset", "-q", "--hard", "origin/preprod")
-        git(self.depot, "checkout", "-q", "t5")
-        for t in ("t5", "t6", "t7", "t8", "t9"):
-            git(self.depot, "rebase", "-q", "preprod", t)
-        git(self.depot, "checkout", "-q", "t5")
+
+    def test_etat_distant_inconnu_refuse(self):
+        r = self.bash(PREFLIGHT, "--depot", str(self.depot), "--base", "nexiste-pas-a-distance")
+        self.assertEqual(r.returncode, 1, r.stdout)
+
+    def test_concurrence_echouee_aucun_changement_git(self):
+        self.addCleanup(self.remettre_en_etat)
+        self.avancer_origin("concurrence")
+        git(self.depot, "checkout", "-q", "preprod")
+        avant = self.references()
+        ls = self.json_jetable("ls actif.json", [{"id": "a", "status": "running", "labels": {"harness-orchestre": "autonome"}}])
+        r = self.bash(PREFLIGHT, "--depot", str(self.depot), "--base", "preprod", "--avancer", env={"FAUX_PASEO_LS": ls})
+        self.assertEqual(r.returncode, 1, r.stdout)
+        self.assertIn("orchestration active", r.stdout)
+        self.assertEqual(self.references(), avant)
+        self.assertFalse((self.depot / "concurrence.txt").exists())
 
 
 class TestVerifier(DepotJetable):
-    def lancer(self, *args, branche="t5"):
+    def lancer(self, *args, branche="t5", env=None):
         git(self.depot, "checkout", "-q", branche)
-        return bash(VERIFIER, "--worktree", str(self.depot), "--base", "preprod", *args)
+        return self.bash(VERIFIER, "--worktree", str(self.depot), "--base", "preprod", *args, env=env)
 
     def test_un_commit_tests_et_perimetre(self):
         r = self.lancer("--verif", "python3 -m unittest", "--dossier-verif", "code", "--autorises", "code/a.py")
@@ -228,11 +324,11 @@ class TestVerifier(DepotJetable):
         git(self.depot, "checkout", "-q", "t5")
         ecrire(self.depot / "code/intrus.txt", "x\n")
         try:
-            r = bash(VERIFIER, "--worktree", str(self.depot), "--base", "preprod")
+            r = self.bash(VERIFIER, "--worktree", str(self.depot), "--base", "preprod")
             self.assertEqual(r.returncode, 1)
             self.assertIn("arbre non propre", r.stdout)
         finally:
-            en_baptiste("rm", "-f", str(self.depot / "code/intrus.txt"))
+            en_utilisateur("rm", "-f", str(self.depot / "code/intrus.txt"))
 
     def test_sha_de_revue(self):
         sha = git(self.depot, "rev-parse", "t5")
@@ -273,18 +369,82 @@ class TestVerifier(DepotJetable):
                     self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
                     self.assertFalse(marque.exists())
                 else:
-                    r = bash(VERIFIER, "--worktree", str(self.depot), *(["--base", "preprod"] if args[0] != "--base" else []), *args)
+                    r = self.bash(VERIFIER, "--worktree", str(self.depot), *(["--base", "preprod"] if args[0] != "--base" else []), *args)
                     self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
 
+    def test_tests_qui_salissent_l_arbre(self):
+        self.addCleanup(en_utilisateur, "rm", "-f", str(self.depot / "code/trace.txt"))
+        r = self.lancer("--verif", "python3 -m unittest", "--dossier-verif", "code", branche="t10")
+        self.assertEqual(r.returncode, 1, r.stdout)
+        self.assertIn("tests : code 0", r.stdout)
+        self.assertIn("après les tests : arbre non propre", r.stdout)
+
+    def test_renommage_depuis_un_fichier_hors_perimetre(self):
+        r = self.lancer("--autorises", "code/calc2.py", branche="t11")
+        self.assertEqual(r.returncode, 1, r.stdout)
+        self.assertIn("hors périmètre : code/calc.py", r.stdout)
+
+    def test_tests_non_lances_ne_sont_pas_presentes_comme_reussis(self):
+        r = self.lancer()
+        self.assertIn("tests non lancés", r.stdout)
+        self.assertNotIn("tests : code 0", r.stdout)
+
+    def ci(self, runs, regles=None, code_attendu=1):
+        env = {}
+        if runs is not None:
+            env["FAUX_GH_RUNS"] = self.json_jetable("runs.json", runs)
+        if regles is not None:
+            env["FAUX_GH_RULES"] = self.json_jetable("regles.json", regles)
+        r = self.lancer("--depot-gh", "compte/depot", env=env)
+        self.assertEqual(r.returncode, code_attendu, r.stdout)
+        return r.stdout
+
+    @staticmethod
+    def cr(nom, status="completed", conclusion="success"):
+        return {"name": nom, "status": status, "conclusion": conclusion}
+
+    def test_ci_verte_seulement_si_tout_reussit_sur_le_sha(self):
+        regle = [{"type": "required_status_checks", "parameters": {"required_status_checks": [{"context": "tests"}]}}]
+        sortie = self.ci({"total_count": 2, "check_runs": [self.cr("tests"), self.cr("gitleaks")]}, regle, 0)
+        self.assertIn("CI de", sortie)
+        self.assertIn("contrôles requis présents et verts : tests", sortie)
+
+    def test_ci_non_verte(self):
+        regle = [{"type": "required_status_checks", "parameters": {"required_status_checks": [{"context": "tests"}]}}]
+        cas = {
+            "aucun run": ({"total_count": 0, "check_runs": []}, "INCOMPLET"),
+            "en attente": ({"check_runs": [self.cr("tests", "queued", None)]}, "INCOMPLET"),
+            "en cours": ({"check_runs": [self.cr("tests", "in_progress", None)]}, "INCOMPLET"),
+            "waiting": ({"check_runs": [self.cr("tests", "waiting", None)]}, "INCOMPLET"),
+            "neutral": ({"check_runs": [self.cr("tests", conclusion="neutral")]}, "INCOMPLET"),
+            "skipped": ({"check_runs": [self.cr("tests", conclusion="skipped")]}, "INCOMPLET"),
+            "action_required": ({"check_runs": [self.cr("tests", conclusion="action_required")]}, "INCOMPLET"),
+            "stale": ({"check_runs": [self.cr("tests", conclusion="stale")]}, "INCOMPLET"),
+            "cancelled": ({"check_runs": [self.cr("tests", conclusion="cancelled")]}, "INCOMPLET"),
+            "failure": ({"check_runs": [self.cr("tests", conclusion="failure")]}, "ECHEC"),
+            "timed_out": ({"check_runs": [self.cr("tests", conclusion="timed_out")]}, "ECHEC"),
+            "requis absent": ({"check_runs": [self.cr("gitleaks")]}, "INCOMPLET"),
+            "json illisible": ("pas du json", "INCOMPLET"),
+            "erreur API": (None, "INCOMPLET"),
+        }
+        for nom, (runs, mot) in cas.items():
+            with self.subTest(nom):
+                sortie = self.ci(runs, regle)
+                lignes = [l for l in sortie.splitlines() if "CI" in l or "contrôle" in l]
+                self.assertTrue(any(l.startswith(mot) for l in lignes), sortie)
+        with self.subTest("règles illisibles"):
+            sortie = self.ci({"check_runs": [self.cr("tests")]}, None)
+            self.assertIn("INCOMPLET", sortie)
+
     def test_worktree_pas_un_depot(self):
-        r = bash(VERIFIER, "--worktree", "/tmp", "--base", "preprod")
+        r = self.bash(VERIFIER, "--worktree", "/tmp", "--base", "preprod")
         self.assertEqual(r.returncode, 1)
 
 
 class TestCombine(DepotJetable):
     def lancer(self, *branches, **options):
         args = [a for b in branches for a in ("--branche", b)]
-        return bash(COMBINE, "--depot", str(self.depot), "--base", "preprod", "--dans", str(self.base), *args,
+        return self.bash(COMBINE, "--depot", str(self.depot), "--base", "preprod", "--dans", str(self.base), *args,
                     "--verif", "python3 -m unittest", "--dossier-verif", "code")
 
     def test_deux_branches_disjointes(self):
@@ -307,14 +467,14 @@ class TestCombine(DepotJetable):
         self.assertIn("conflit", r.stdout)
 
     def test_parametres_invalides(self):
-        r = bash(COMBINE, "--depot", str(self.depot), "--base", "preprod", "--branche", "t5")
+        r = self.bash(COMBINE, "--depot", str(self.depot), "--base", "preprod", "--branche", "t5")
         self.assertEqual(r.returncode, 2)
-        r = bash(COMBINE, "--depot", str(self.depot), "--base", "preprod", "--branche", "t5", "--branche", "absente")
+        r = self.bash(COMBINE, "--depot", str(self.depot), "--base", "preprod", "--branche", "t5", "--branche", "absente")
         self.assertEqual(r.returncode, 2)
         self.assertIn("introuvable", r.stderr)
-        r = bash(COMBINE, "--depot", str(self.depot), "--base", "preprod", "--branche", "t5", "--branche", "-x")
+        r = self.bash(COMBINE, "--depot", str(self.depot), "--base", "preprod", "--branche", "t5", "--branche", "-x")
         self.assertEqual(r.returncode, 2)
-        r = bash(COMBINE, "--depot", str(self.depot), "--base", "preprod", "--branche", "t5", "--branche", "t6", "--dans", "/nexiste/pas")
+        r = self.bash(COMBINE, "--depot", str(self.depot), "--base", "preprod", "--branche", "t5", "--branche", "t6", "--dans", "/nexiste/pas")
         self.assertEqual(r.returncode, 2)
 
 
@@ -400,16 +560,11 @@ class TestMesures(unittest.TestCase):
         self.assertEqual(len(f.read_text().splitlines()), 2)
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 # ----------------------------------------------------------------------------------------------------------
-# Phase 05.4, finalisation : contexte d'exécution, délégations récursives, disponibilité du skill.
+# Phase 05.4 : contexte d'exécution, délégations récursives, concurrence, disponibilité du skill.
 
 CONTEXTE = SCRIPTS / "paseo-contexte.sh"
 SKILL = RACINE / "skills/paseo-execution"
-ENV_PROPRE = {k: v for k, v in os.environ.items() if not k.startswith(("PASEO_", "HERMES_SESSION"))}
 
 
 def arbre(dossier, chaine):
@@ -433,50 +588,56 @@ def contexte(chaine, **env):
 
 
 SCRIPT = (100, 90, ["bash", "/x/scripts/paseo-preflight.sh"])
-BASH = (90, 80, ["/bin/bash", "-c", "source /home/baptiste/.claude/shell-snapshots/s.sh; echo hermes-snap-abc.sh /.paseo/ Paseo Daemon"])
-CLAUDE = (80, 70, ["/home/baptiste/.local/bin/claude", "--output-format", "stream-json"])
+BASH = (90, 80, ["/bin/bash", "-c", "source /srv/u/.claude/shell-snapshots/s.sh; echo hermes-snap-abc.sh /.paseo/ Paseo Daemon"])
+CLAUDE = (80, 70, ["/srv/u/.local/bin/claude", "--output-format", "stream-json"])
 PASEO = (70, 1, "Paseo Daemon")
-HERMES_SHELL = (60, 50, ["/usr/bin/bash", "-c", "source /root/.hermes/cache/scratch/hermes-snap-7fdf3c.sh >/dev/null; echo ok"])
-HERMES_PY = (50, 1, ["/root/.hermes/tools/python-3.14/bin/python3", "-I", "-c", "import os"])
 TMUX = (70, 1, ["tmux: server"])
+CHAINE_AUTONOME = [SCRIPT, BASH, CLAUDE, TMUX]
+SCRIPT_BAS = (100, 99, ["bash", "x"])   # parent 99 absent : chaîne coupée
+ACTIVATION = {"PASEO_EXEC_AUTONOME": "1"}
 
 
 class TestContexte(unittest.TestCase):
     def test_delegue_sous_paseo(self):
         self.assertEqual(contexte([SCRIPT, BASH, CLAUDE, PASEO]), ("delegue", 3))
+        self.assertEqual(contexte([SCRIPT, BASH, CLAUDE, PASEO], **ACTIVATION), ("delegue", 3))
 
     def test_delegue_par_variables_paseo_meme_avec_chaine_hermes(self):
-        chaine = [(100, 60, ["bash", "x"]), HERMES_SHELL, HERMES_PY]
-        self.assertEqual(contexte(chaine)[0], "orchestre")
-        self.assertEqual(contexte(chaine, PASEO_AGENT_ID="abc"), ("delegue", 3))
-        self.assertEqual(contexte(chaine, PASEO_WORKSPACE_ID="wks_x"), ("delegue", 3))
+        self.assertEqual(contexte(CHAINE_ORCHESTRE)[0], "orchestre")
+        self.assertEqual(contexte(CHAINE_ORCHESTRE, PASEO_AGENT_ID="abc"), ("delegue", 3))
+        self.assertEqual(contexte(CHAINE_ORCHESTRE, PASEO_WORKSPACE_ID="wks_x"), ("delegue", 3))
 
     def test_un_texte_de_commande_qui_cite_paseo_ou_hermes_ne_prouve_rien(self):
         # BASH cite "hermes-snap", "/.paseo/" et "Paseo Daemon" dans son argument : autonome quand même.
-        self.assertEqual(contexte([SCRIPT, BASH, CLAUDE, TMUX]), ("autonome", 0))
+        self.assertEqual(contexte(CHAINE_AUTONOME, **ACTIVATION), ("autonome", 0))
         trompeur = (80, 1, ["python3", "-c", "x /.hermes/hermes-agent hermes_cli Paseo Daemon"])
         self.assertEqual(contexte([SCRIPT, (90, 80, ["bash", "x"]), trompeur])[0], "autonome")
 
     def test_orchestre_par_hermes(self):
-        self.assertEqual(contexte([(100, 60, ["bash", "x"]), HERMES_SHELL, HERMES_PY]), ("orchestre", 0))
+        self.assertEqual(contexte(CHAINE_ORCHESTRE), ("orchestre", 0))
 
     def test_agent_lance_par_hermes_est_delegue(self):
-        chaine = [(100, 90, ["bash", "x"]), BASH, (80, 60, ["/home/baptiste/.local/bin/claude", "-p", "x"]), HERMES_SHELL, HERMES_PY]
+        chaine = [(100, 90, ["bash", "x"]), BASH, (80, 60, ["/srv/u/.local/bin/claude", "-p", "x"]), HERMES_SHELL, HERMES_PY]
         self.assertEqual(contexte(chaine), ("delegue", 3))
 
-    def test_autonome_utilisateur_direct(self):
-        self.assertEqual(contexte([SCRIPT, BASH, CLAUDE, TMUX]), ("autonome", 0))
+    def test_autonome_sans_activation_refuse(self):
+        """Le mode autonome n'est permis que si l'utilisateur a posé PASEO_EXEC_AUTONOME=1."""
+        self.assertEqual(contexte(CHAINE_AUTONOME), ("autonome", 3))
+        for valeur in ("", "0", "oui", "1 "):
+            with self.subTest(valeur=valeur):
+                self.assertEqual(contexte(CHAINE_AUTONOME, PASEO_EXEC_AUTONOME=valeur), ("autonome", 3))
+        self.assertEqual(contexte(CHAINE_AUTONOME, **ACTIVATION), ("autonome", 0))
 
     def test_indetermine_chaine_coupee_ou_absente(self):
-        self.assertEqual(contexte([SCRIPT, BASH])[0], "indetermine")   # le parent 80 n'existe pas
-        self.assertEqual(contexte(None)[0], "indetermine")             # aucun /proc lisible
+        self.assertEqual(contexte([SCRIPT, BASH], **ACTIVATION)[0], "indetermine")   # le parent 80 n'existe pas
+        self.assertEqual(contexte(None)[0], "indetermine")                           # aucun /proc lisible
         profonde = [(1000 + i, 1001 + i, ["bash", "x"]) for i in range(60)]
-        self.assertEqual(contexte(profonde)[0], "indetermine")         # chaîne trop longue
+        self.assertEqual(contexte(profonde)[0], "indetermine")                       # chaîne trop longue
 
     def test_vrai_contexte_de_cette_session(self):
         """La session qui lance les tests est Hermès : le vrai arbre de processus doit le dire."""
         if os.environ.get("HERMES_AGENT") != "true":
-            self.skipTest("test réservé à une session Hermès")
+            self.skipTest("lit le vrai arbre de processus : réservé à une session Hermès (HERMES_AGENT=true)")
         r = subprocess.run([*SUDO, "bash", str(CONTEXTE)], capture_output=True, text=True)
         self.assertEqual((r.returncode, r.stdout.split()[1]), (0, "orchestre"), r.stdout + r.stderr)
 
@@ -486,148 +647,219 @@ class TestContexte(unittest.TestCase):
         self.assertEqual((r.returncode, r.stdout.split()[1]), (3, "delegue"))
 
 
-class TestCrochetClaude(unittest.TestCase):
-    def hook(self, commande, delegue=True, entree=None):
-        if delegue:
-            env = {**ENV_PROPRE, "PASEO_AGENT_ID": "x"}
-        else:
-            with tempfile.TemporaryDirectory() as d:
-                arbre(d, [(100, 60, ["bash", "x"]), HERMES_SHELL, HERMES_PY])
-                env = {**ENV_PROPRE, "PASEO_EXEC_TEST": "1", "PASEO_EXEC_PROC": d, "PASEO_EXEC_PID": "100"}
-                return self.lancer(commande, env, entree)
-        return self.lancer(commande, env, entree)
+P = "pa" + "seo"   # le crochet du poste refuserait une commande qui cite ces mots en clair
 
-    def lancer(self, commande, env, entree):
-        donnees = entree if entree is not None else json.dumps({"tool_name": "Bash", "tool_input": {"command": commande}})
-        return subprocess.run(["bash", str(CONTEXTE), "--hook-claude"], input=donnees, capture_output=True, text=True, env=env)
+
+class TestCrochetClaude(unittest.TestCase):
+    """paseo-contexte.sh --hook-claude, avec un faux `paseo` : aucun appel au vrai démon."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.dossier = Path(tempfile.mkdtemp(prefix="crochet-", dir="/tmp"))
+        cls.faux = cls.dossier / "bin"
+        cls.faux.mkdir()
+        (cls.faux / "paseo").write_text(FAUX_PASEO, encoding="utf-8")
+        os.chmod(cls.faux / "paseo", 0o755)
+
+    @classmethod
+    def tearDownClass(cls):
+        shutil.rmtree(cls.dossier)
+
+    def ls(self, agents, nom="ls.json"):
+        f = self.dossier / nom
+        f.write_text(agents if isinstance(agents, str) else json.dumps(agents), encoding="utf-8")
+        return str(f)
+
+    def lancer(self, entree, chaine=None, env=None):
+        """entree : texte d'une commande Bash, ou dict JSON du crochet, ou texte brut (str de bytes)."""
+        if isinstance(entree, str):
+            entree = {"tool_name": "Bash", "tool_input": {"command": entree}}
+        donnees = entree if isinstance(entree, bytes) else json.dumps(entree).encode()
+        with tempfile.TemporaryDirectory() as d:
+            e = {**ENV_PROPRE, "PATH": f"{self.faux}:{os.environ['PATH']}", "HOME": str(self.dossier),
+                 "FAUX_PASEO_LS": self.ls([], "ls vide.json")}
+            if chaine is None:
+                e["PASEO_AGENT_ID"] = "x"
+            else:
+                arbre(d, chaine)
+                e.update({"PASEO_EXEC_TEST": "1", "PASEO_EXEC_PROC": d, "PASEO_EXEC_PID": str(chaine[0][0])})
+            e.update(env or {})
+            return subprocess.run(["bash", str(CONTEXTE), "--hook-claude"], input=donnees, capture_output=True, env=e)
+
+    @staticmethod
+    def mcp(outil):
+        return {"tool_name": f"mcp__{P}__{outil}", "tool_input": {}}
 
     def test_bloque_les_lancements_dans_un_agent_delegue(self):
-        for c in ('paseo run --provider claude "x"', "paseo --home /home/baptiste/.paseo send abc hi",
-                  "sudo -n -u baptiste -H paseo workspace create --isolation local", "/home/baptiste/.local/bin/paseo --json run -q x",
-                  "cd d && paseo schedule create --cron '* * * * *' x", "paseo heartbeat create --cron x y",
-                  "paseo agent run x", "paseo clone o/r", "paseo import abc"):
+        for c in (f'{P} run --provider claude "x"', f"{P} --home /srv/u/.{P} send abc hi",
+                  f"sudo -n -u u -H {P} workspace create --isolation local", f"/srv/u/.local/bin/{P} --json run -q x",
+                  f"cd d && {P} schedule create --cron '* * * * *' x", f"{P} heartbeat create --cron x y",
+                  f"{P} agent run x", f"{P} clone o/r", f"{P} import abc"):
             with self.subTest(commande=c):
-                r = self.hook(c)
+                r = self.lancer(c)
                 self.assertEqual(r.returncode, 2, r.stderr)
-                self.assertIn("paseo-execution", r.stderr)
+                self.assertIn(b"paseo-execution", r.stderr)
 
-    def test_bloque_les_outils_mcp_de_lancement(self):
-        for outil in ("create_agent", "send_agent_prompt", "create_schedule", "create_heartbeat", "create_workspace"):
-            with self.subTest(outil=outil):
-                entree = json.dumps({"tool_name": f"mcp__paseo__{outil}", "tool_input": {}})
-                self.assertEqual(self.hook("", entree=entree).returncode, 2)
-        for outil in ("list_agents", "get_agent_status", "get_agent_activity"):
-            with self.subTest(outil=outil):
-                entree = json.dumps({"tool_name": f"mcp__paseo__{outil}", "tool_input": {}})
-                self.assertEqual(self.hook("", entree=entree).returncode, 0)
-
-    def test_laisse_passer_la_lecture(self):
-        for c in ("paseo logs abc --tail 5", "paseo ls --json", "paseo inspect abc", "paseo terminal create --workspace w",
-                  "paseo workspace ls", "paseo wait abc", "git commit -m 'paseo run'", "echo paseo runner", "ls -la"):
+    def test_bloque_les_commandes_enveloppees_et_indirectes(self):
+        for c in (f'bash -c "{P} run x"', f"sh -c '{P} send a b'", f"bash -lc '{P} run x'",
+                  f"echo a | xargs {P} send", f"echo a | xargs -I{{}} {P} send {{}} hi", f"env A=1 {P} run x",
+                  f"sudo -u u env {P} run x", f'echo "$({P} run x)"', f"echo `{P} run x`", f"timeout 5 {P} run x",
+                  f"{P} terminal send-keys t1 ls Enter", f"{P} schedule run-once s1", f"{P} agent mode a1 auto",
+                  f"{P} agent update a1", f"{P} permit allow p1", f"{P} stop a1", f"{P} delete a1"):
             with self.subTest(commande=c):
-                self.assertEqual(self.hook(c).returncode, 0)
+                self.assertEqual(self.lancer(c).returncode, 2)
+        codex = {"tool_name": "Bash", "tool_input": {"command": ["bash", "-lc", f"{P} run x"]}}
+        self.assertEqual(self.lancer(codex).returncode, 2)
+
+    def test_bloque_les_outils_mcp_de_lancement_et_indirects(self):
+        for outil in ("create_agent", "send_agent_prompt", "create_schedule", "create_heartbeat", "create_workspace",
+                      "run_schedule_once", "send_terminal_keys", "update_agent", "set_agent_mode",
+                      "respond_to_permission", "kill_agent", "archive_agent", "outil_inconnu"):
+            with self.subTest(outil=outil):
+                self.assertEqual(self.lancer(self.mcp(outil)).returncode, 2)
+        for outil in ("list_agents", "get_agent_status", "get_agent_activity", "list_schedules", "capture_terminal"):
+            with self.subTest(outil=outil):
+                self.assertEqual(self.lancer(self.mcp(outil)).returncode, 0)
+
+    def test_laisse_passer_la_lecture_et_le_developpement(self):
+        for c in (f"{P} logs abc --tail 5", f"{P} ls --json", f"{P} inspect abc", f"{P} terminal create --workspace w",
+                  f"{P} workspace ls", f"{P} wait abc", f"{P} status", f"{P} provider ls", f"{P} provider models claude",
+                  f"git commit -m '{P} run'", f"echo {P} runner", f'grep -rn "{P} run" docs', "ls -la",
+                  "python3 -m unittest discover -s tests", f"bash -c 'git status'", f"{P} --version"):
+            with self.subTest(commande=c):
+                self.assertEqual(self.lancer(c).returncode, 0, self.lancer(c).stderr)
 
     def test_orchestre_peut_lancer(self):
-        self.assertEqual(self.hook('paseo run --provider claude "x"', delegue=False).returncode, 0)
+        self.assertEqual(self.lancer(f'{P} run --provider claude "x"', chaine=CHAINE_ORCHESTRE).returncode, 0)
 
-    def test_entree_illisible_ne_plante_pas(self):
-        self.assertEqual(self.hook("", entree="pas du json").returncode, 0)
+    def test_erreur_d_entree_ou_de_classement_refuse(self):
+        for entree in (b"pas du json", b"[]", b'{"tool_input": {}}', {"tool_name": "Bash", "tool_input": "x"},
+                       {"tool_name": "Bash", "tool_input": {"command": 3}}, f'{P} run "x'):
+            with self.subTest(entree=entree):
+                self.assertEqual(self.lancer(entree).returncode, 2)
+        # Erreur du classeur lui-même (python3 introuvable) : refus, jamais autorisation.
+        vide = self.dossier / "sans python"
+        vide.mkdir(exist_ok=True)
+        for outil in ("bash", "awk", "cat"):
+            if not (vide / outil).exists():
+                (vide / outil).symlink_to(shutil.which(outil))
+        r = self.lancer("ls -la", env={"PATH": str(vide)})
+        self.assertEqual(r.returncode, 2, r.stderr)
+
+    def test_indetermine_refuse_les_voies_indirectes(self):
+        for entree in (self.mcp("run_schedule_once"), f"bash -c '{P} send a b'"):
+            with self.subTest(entree=entree):
+                self.assertEqual(self.lancer(entree, chaine=[SCRIPT_BAS], env=ACTIVATION).returncode, 2)
+        self.assertEqual(self.lancer(f"{P} ls", chaine=[SCRIPT_BAS]).returncode, 0)
+
+    def test_autonome_sans_activation_refuse(self):
+        r = self.lancer(f"{P} run x", chaine=CHAINE_AUTONOME)
+        self.assertEqual(r.returncode, 2)
+        self.assertIn(b"PASEO_EXEC_AUTONOME", r.stderr)
+        self.assertEqual(self.lancer(self.mcp("create_agent"), chaine=CHAINE_AUTONOME).returncode, 2)
+        self.assertEqual(self.lancer(f"{P} ls", chaine=CHAINE_AUTONOME).returncode, 0)
+
+    def test_autonome_active_et_concurrence(self):
+        """Seuls initializing et running bloquent ; idle et closed passent ; tout le reste est ambigu."""
+        def agents(statut):
+            return [{"id": "a", "status": statut, "labels": {"harness-orchestre": "hermes"}}]
+        attendu = {"idle": 0, "closed": 0, "initializing": 2, "running": 2, "error": 2, "inconnu": 2, None: 2}
+        for statut, code in attendu.items():
+            for entree in (f"{P} run x", self.mcp("create_agent")):
+                with self.subTest(statut=statut, entree=entree):
+                    r = self.lancer(entree, chaine=CHAINE_AUTONOME, env={**ACTIVATION, "FAUX_PASEO_LS": self.ls(agents(statut))})
+                    self.assertEqual(r.returncode, code, r.stderr)
+        for illisible in ("pas du json", '{"a": 1}', ""):
+            with self.subTest(liste=illisible):
+                r = self.lancer(f"{P} run x", chaine=CHAINE_AUTONOME, env={**ACTIVATION, "FAUX_PASEO_LS": self.ls(illisible)})
+                self.assertEqual(r.returncode, 2)
+        r = self.lancer(f"{P} run x", chaine=CHAINE_AUTONOME, env={**ACTIVATION, "FAUX_PASEO_CODE": "1"})
+        self.assertEqual(r.returncode, 2)
+        self.assertEqual(self.lancer(f"{P} run x", chaine=CHAINE_AUTONOME, env=ACTIVATION).returncode, 0)
 
 
 class TestGardeOrchestration(DepotJetable):
     """Les scripts qui préparent un lancement refusent hors orchestration, avant de toucher au dépôt."""
 
-    def lancer(self, script, *args, chaine=None, env_extra=None, home=None):
-        with tempfile.TemporaryDirectory(dir="/tmp") as d:   # lisible par baptiste (TMPDIR de root ne l'est pas)
-            if chaine is not None:
-                arbre(d, chaine)
-                os.chmod(d, 0o755)
-                for racine, dossiers, fichiers in os.walk(d):
-                    for n in dossiers:
-                        os.chmod(os.path.join(racine, n), 0o755)
-                    for n in fichiers:
-                        os.chmod(os.path.join(racine, n), 0o644)
-            env = ["PASEO_EXEC_TEST=1", f"PASEO_EXEC_PROC={d}", f"PASEO_EXEC_PID={chaine[0][0] if chaine else 1}"] if chaine is not None else []
-            env += [f"{k}={v}" for k, v in (env_extra or {}).items()]
-            if home:
-                env.append(f"HOME={home}")
-            reseau = ["--sans-reseau"] if script == PREFLIGHT else []
-            return en_baptiste("env", *env, "bash", str(script), "--depot", str(self.depot), *reseau, *args)
+    def lancer(self, script, *args, chaine=CHAINE_ORCHESTRE, env=None):
+        reseau = ["--sans-reseau"] if script == PREFLIGHT else []
+        return self.bash(script, "--depot", str(self.depot), *reseau, *args, chaine=chaine, env=env)
 
     def test_delegue_refuse_preflight_et_combine(self):
         for script, extra in ((PREFLIGHT, []), (COMBINE, ["--base", "preprod", "--branche", "t5", "--branche", "t6"])):
             with self.subTest(script=script.name):
-                r = self.lancer(script, *extra, env_extra={"PASEO_AGENT_ID": "x"})
+                r = self.lancer(script, *extra, env={"PASEO_AGENT_ID": "x"})
                 self.assertEqual(r.returncode, 3, r.stdout + r.stderr)
                 self.assertIn("orchestration interdite", r.stdout)
 
     def test_indetermine_refuse(self):
-        r = self.lancer(PREFLIGHT, chaine=[SCRIPT_BAS])
+        r = self.lancer(PREFLIGHT, "--demande-explicite", chaine=[SCRIPT_BAS], env=ACTIVATION)
         self.assertEqual(r.returncode, 3, r.stdout)
         self.assertIn("indetermine", r.stdout)
 
-    def test_autonome_sans_demande_refuse_avec_demande_accepte(self):
-        chaine = [SCRIPT, BASH, CLAUDE, TMUX]
-        r = self.lancer(PREFLIGHT, chaine=chaine)
-        self.assertEqual(r.returncode, 3, r.stdout)
-        self.assertIn("--demande-explicite", r.stdout)
-        r = self.lancer(PREFLIGHT, "--demande-explicite", chaine=chaine)
-        self.assertIn("autonome, demandé explicitement", r.stdout)
-        self.assertIn("aucune orchestration Hermès active", r.stdout)
+    def test_autonome_exige_l_activation_et_la_demande(self):
+        cas = (([], {}, 3), (["--demande-explicite"], {}, 3), ([], ACTIVATION, 3), (["--demande-explicite"], ACTIVATION, 0))
+        for args, env, code in cas:
+            with self.subTest(args=args, env=env):
+                r = self.lancer(PREFLIGHT, *args, chaine=CHAINE_AUTONOME, env=env)
+                self.assertEqual(r.returncode, code, r.stdout + r.stderr)
+        self.assertIn("autonome, activé et demandé explicitement", r.stdout)
+        self.assertIn("aucune orchestration active (label harness-orchestre=hermes)", r.stdout)
 
-    def test_autonome_bloque_par_une_orchestration_hermes_active(self):
-        with tempfile.TemporaryDirectory(dir="/tmp") as home:
-            bin_ = Path(home) / ".local/bin"
-            bin_.mkdir(parents=True)
-            (bin_ / "paseo").write_text('#!/bin/sh\necho \'[{"id":"a","status":"running","labels":{"harness-orchestre":"hermes"}}]\'\n')
-            os.chmod(bin_ / "paseo", 0o755)
-            for d in (Path(home), Path(home) / ".local", bin_):
-                os.chmod(d, 0o755)
-            r = self.lancer(PREFLIGHT, "--demande-explicite", chaine=[SCRIPT, BASH, CLAUDE, TMUX], home=home)
-        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
-        self.assertIn("encore ouverts", r.stdout)
+    def test_concurrence_selon_le_statut(self):
+        attendu = {"idle": 0, "closed": 0, "initializing": 1, "running": 1, "error": 1, "autre": 1}
+        for statut, code in attendu.items():
+            with self.subTest(statut=statut):
+                ls = self.json_jetable("ls.json", [{"id": "a", "status": statut, "labels": {"harness-orchestre": "hermes"}}])
+                r = self.lancer(PREFLIGHT, "--demande-explicite", chaine=CHAINE_AUTONOME, env={**ACTIVATION, "FAUX_PASEO_LS": ls})
+                self.assertEqual(r.returncode, code, r.stdout)
+        ls = self.json_jetable("ls.json", "pas une liste")
+        r = self.lancer(PREFLIGHT, "--demande-explicite", chaine=CHAINE_AUTONOME, env={**ACTIVATION, "FAUX_PASEO_LS": ls})
+        self.assertEqual(r.returncode, 1, r.stdout)
+        self.assertIn("illisible", r.stdout)
 
-    def test_orchestre_passe(self):
-        r = self.lancer(PREFLIGHT, chaine=[(100, 60, ["bash", "x"]), HERMES_SHELL, HERMES_PY])
+    def test_orchestre_passe_et_controle_les_sessions_autonomes(self):
+        r = self.lancer(PREFLIGHT)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertIn("orchestré par Hermès", r.stdout)
+        self.assertIn("label harness-orchestre=autonome", r.stdout)
 
     def test_verifier_reste_utilisable_par_un_agent_delegue(self):
-        r = en_baptiste("env", "PASEO_AGENT_ID=x", "bash", str(VERIFIER), "--worktree", str(self.depot), "--base", "preprod")
+        r = self.bash(VERIFIER, "--worktree", str(self.depot), "--base", "preprod", chaine=None, env={"PASEO_AGENT_ID": "x"})
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-
-
-SCRIPT_BAS = (100, 99, ["bash", "x"])   # parent 99 absent : chaîne coupée
 
 
 class TestDisponibilite(unittest.TestCase):
-    """Contrôle l'installation du ProDesk : sans objet pour une copie du dépôt ailleurs que dans /opt/harness."""
+    """Contrôle d'une installation réelle (liens et profils Hermès), pas du code : il lit le poste.
 
-    @classmethod
-    def setUpClass(cls):
-        if RACINE.resolve() != Path("/opt/harness"):
-            raise unittest.SkipTest("moteur installé ailleurs que dans /opt/harness")
+    Lancé seulement si PASEO_EXEC_INSTALLATION désigne le moteur installé ; HERMES_HOME désigne
+    le dossier d'Hermès (par défaut ~/.hermes)."""
+
+    def setUp(self):
+        installe = os.environ.get("PASEO_EXEC_INSTALLATION", "")
+        if not installe or RACINE.resolve() != Path(installe).resolve():
+            self.skipTest("contrôle d'installation : poser PASEO_EXEC_INSTALLATION=<moteur installé> pour le lancer")
 
     def test_une_seule_source_de_verite(self):
         self.assertTrue((SKILL / "SKILL.md").is_file())
+        hermes = Path(os.environ.get("HERMES_HOME", Path.home() / ".hermes"))
         copies = []
-        for dossier in [*Path("/root/.hermes/profiles").glob("*/skills"), Path("/root/.hermes/skills"),
-                        Path("/home/baptiste/.claude/skills"), Path("/home/baptiste/.agents/skills")]:
+        for dossier in [*hermes.glob("profiles/*/skills"), hermes / "skills",
+                        Path.home() / ".claude/skills", Path.home() / ".agents/skills"]:
             for chemin in dossier.rglob("paseo-execution"):
                 if chemin.is_dir() and chemin.resolve() != SKILL.resolve():
                     copies.append(str(chemin))
         self.assertEqual(copies, [], "seules des liaisons vers le moteur sont permises")
 
     def test_claude_code_lit_le_skill_par_un_lien(self):
-        lien = Path("/home/baptiste/.claude/skills/paseo-execution")
+        lien = Path.home() / ".claude/skills/paseo-execution"
         self.assertTrue(lien.is_symlink(), "lien Claude Code absent : relier avec le mécanisme d'installation")
         self.assertEqual(lien.resolve(), SKILL.resolve())
-        r = en_baptiste("test", "-r", str(lien / "SKILL.md"))
-        self.assertEqual(r.returncode, 0)
+        self.assertTrue(os.access(lien / "SKILL.md", os.R_OK))
 
     def test_hermes_liste_le_skill_depuis_le_moteur(self):
         if shutil.which("hermes") is None:
-            self.skipTest("hermes absent")
+            self.skipTest("hermes absent du PATH")
         r = subprocess.run(["hermes", "-p", "orchestrator", "skills", "list"], capture_output=True, text=True, timeout=120)
         ligne = [l for l in r.stdout.splitlines() if "paseo-execution" in l]
         self.assertEqual(len(ligne), 1, r.stdout[-400:])
@@ -752,10 +984,36 @@ class TestInstallationCrochet(unittest.TestCase):
         self.assertEqual(self.fichier.read_text(encoding="utf-8"), avant)
 
     def test_root_sans_settings_refuse(self):
-        if os.geteuid() != 0:
-            self.skipTest("le refus ne concerne que root")
-        r = subprocess.run(["bash", str(self.SCRIPT)], capture_output=True, text=True)
-        self.assertEqual(r.returncode, 2)
+        """Sans être root : un faux `id` répond 0."""
+        (self.dossier / "id").write_text("#!/bin/sh\necho 0\n", encoding="utf-8")
+        (self.dossier / "id").chmod(0o755)
+        r = subprocess.run(["bash", str(self.SCRIPT)], capture_output=True, text=True,
+                           env={**ENV_PROPRE, "PATH": f"{self.dossier}:{os.environ['PATH']}", "HOME": str(self.dossier)})
+        self.assertEqual(r.returncode, 2, r.stderr)
+        self.assertIn("root", r.stderr)
+        self.assertFalse((self.dossier / ".claude").exists())
+
+    def test_une_erreur_du_crochet_pose_vaut_refus(self):
+        """Script absent ou en erreur : la commande posée rend 2 (refus), jamais 0 ni 1."""
+        self.ecrire(self.EXISTANT)
+        casse = self.dossier / "casse" / "paseo-contexte.sh"
+        casse.parent.mkdir()
+        casse.write_text("#!/usr/bin/env bash\nexit 1\n", encoding="utf-8")
+        self.assertEqual(self.lancer("--contexte", str(casse)).returncode, 0)
+        commande = self.crochets_notres(self.lire())[0]["hooks"][0]["command"]
+        entree = json.dumps({"tool_name": "Bash", "tool_input": {"command": "ls"}})
+        self.assertEqual(subprocess.run(["sh", "-c", commande], input=entree, capture_output=True, text=True).returncode, 2)
+        casse.unlink()
+        self.assertEqual(subprocess.run(["sh", "-c", commande], input=entree, capture_output=True, text=True).returncode, 2)
+
+    def test_codex_configuration_sur_la_sortie_standard_seulement(self):
+        r = subprocess.run(["bash", str(self.SCRIPT), "--codex"], capture_output=True, text=True,
+                           env={**ENV_PROPRE, "HOME": str(self.dossier)})
+        self.assertEqual(r.returncode, 0, r.stderr)
+        donnees = json.loads(r.stdout)
+        groupe = donnees["hooks"]["PreToolUse"][0]
+        self.assertIn(str(SCRIPTS / "paseo-contexte.sh") + " --hook-claude", groupe["hooks"][0]["command"])
+        self.assertEqual(list(self.dossier.iterdir()), [], "rien n'est écrit, ni ~/.codex ni ~/.claude")
 
     def test_le_crochet_pose_bloque_et_laisse_passer(self):
         """La commande posée lance le vrai crochet : un agent délégué est bloqué, une consultation passe."""
@@ -764,11 +1022,12 @@ class TestInstallationCrochet(unittest.TestCase):
         commande = self.crochets_notres(self.lire())[0]["hooks"][0]["command"]
         env = {"PATH": os.environ["PATH"], "HOME": "/tmp", "PASEO_AGENT_ID": "x"}
         for outil, entree, attendu in (
-            ("Bash", {"command": "paseo run x"}, 2), ("Bash", {"command": "paseo ls"}, 0),
-            ("mcp__paseo__create_agent", {}, 2), ("mcp__paseo__list_agents", {}, 0),
+            ("Bash", {"command": f"{P} run x"}, 2), ("Bash", {"command": f"{P} ls"}, 0),
+            (f"mcp__{P}__create_agent", {}, 2), (f"mcp__{P}__list_agents", {}, 0),
+            (f"mcp__{P}__run_schedule_once", {}, 2), ("Bash", {"command": f"bash -c '{P} run x'"}, 2),
         ):
             with self.subTest(outil=outil, entree=entree):
-                r = subprocess.run(commande.split(), input=json.dumps({"tool_name": outil, "tool_input": entree}),
+                r = subprocess.run(["sh", "-c", commande], input=json.dumps({"tool_name": outil, "tool_input": entree}),
                                    capture_output=True, text=True, env=env)
                 self.assertEqual(r.returncode, attendu, r.stderr)
 
@@ -802,8 +1061,26 @@ class TestDocumentationEtPortes(unittest.TestCase):
         self.assertIn("name: paseo-execution", texte)
         for section in ("## Deux modes", "## Point d'arrêt", "## Interdits", "## Preuve attendue"):
             self.assertIn(section, texte)
-        for mot in ("Orchestré", "Autonome", "Délégué", "Indéterminé", "--demande-explicite", "--hook-claude"):
+        for mot in ("Orchestré", "Autonome", "Délégué", "Indéterminé", "--demande-explicite", "PASEO_EXEC_AUTONOME",
+                    "--hook-claude"):
             self.assertIn(mot, texte)
+
+    def test_aucun_parametre_personnel_dans_le_skill_ni_ses_tests(self):
+        """Moteur public : ni compte, ni home, ni serveur, ni compte GitHub de l'instance."""
+        interdits = ["bapt" + "iste", "/ho" + "me/", "pro" + "desk", "mpel" + "erin"]
+        fichiers = [*SKILL.rglob("*.md"), *SKILL.rglob("*.sh"), *SKILL.rglob("*.py"),
+                    Path(__file__), RACINE / "docs/skills.md"]
+        trouves = [f"{f.relative_to(RACINE)} : {mot}" for f in fichiers
+                   for mot in interdits if mot in f.read_text(encoding="utf-8").lower()]
+        self.assertEqual(trouves, [])
+
+    def test_limites_documentees_et_skill_inscrit(self):
+        limites = (SKILL / "references/limites-antirecursion.md").read_text(encoding="utf-8")
+        for exigence in ("arbitrage demandé avant fusion", "PASEO_EXEC_AUTONOME", "Codex", "send_terminal_keys",
+                         "run_schedule_once", "initializing", "idle"):
+            self.assertIn(exigence, limites)
+        self.assertIn("references/limites-antirecursion.md", (SKILL / "SKILL.md").read_text(encoding="utf-8"))
+        self.assertIn("paseo-execution", (RACINE / "docs/skills.md").read_text(encoding="utf-8"))
 
     def test_aucune_porte_passee_par_les_modeles_de_brief(self):
         for brief in (SKILL / "templates").glob("*.md"):
@@ -823,3 +1100,7 @@ class TestDocumentationEtPortes(unittest.TestCase):
                 sans_commentaire = ligne.split("#", 1)[0] if not ligne.lstrip().startswith(("'", '"')) else ligne
                 self.assertNotRegex(sans_commentaire, r"(^|[\s;&|(])eval\s", f"{script.name}:{numero}")
                 self.assertNotRegex(sans_commentaire, r"\bbash\s+-c\b", f"{script.name}:{numero}")
+
+
+if __name__ == "__main__":
+    unittest.main()

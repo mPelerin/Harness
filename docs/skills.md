@@ -34,6 +34,29 @@ Pas d'autre champ dans l'en-tête, sauf besoin prouvé. Un champ propre à un se
 - Moins de 200 lignes par SKILL.md. Le détail va dans un sous-dossier `references/`.
 - Un seul skill par étape de la méthode. 10 skills au plus au départ.
 
+## Skills avec scripts
+
+| Skill | Ce qu'il apporte | Contrôles |
+| --- | --- | --- |
+| `paseo-execution` | Pilotage d'agents Paseo jusqu'à la porte 2 : préflight, vérification, combinaison, mesures, crochet anti-délégation (`skills/paseo-execution/scripts/`) | `tests/test_paseo_execution.py`, sans démon ni GitHub (doublures) |
+
+Les scripts de `paseo-execution` refusent root et tournent sous le compte qui possède les dépôts. Le crochet
+est un réglage de l'utilisateur, posé par `paseo-installer-crochet.sh` (essai d'abord, sauvegarde, retrait
+ciblé). Ses limites sont dans `skills/paseo-execution/references/limites-antirecursion.md`.
+
+## Mettre à jour le moteur installé
+
+Les skills ne sont pas copiés : `installer.sh` pose un lien par skill vers le clone du moteur. Mettre le clone
+à jour suffit, sans changer de branche :
+
+1. `git -C <moteur> status --short` vide et `git -C <moteur> branch --show-current` égal à `main`.
+2. `git -C <moteur> fetch origin` puis `git -C <moteur> merge --ff-only origin/main`. Un refus veut dire qu'il y
+   a des commits locaux : ne pas forcer.
+3. Si le clone a des commits ou des modifications locales à garder : cloner le moteur dans un nouveau dossier,
+   relancer `scripts/installer.sh` de ce nouveau clone (il remplace les liens et met l'ancien de côté), puis
+   repointer les réglages qui citent un chemin (crochet Paseo : `paseo-installer-crochet.sh --essai`, puis
+   sans `--essai`). L'ancien clone reste intact pour revenir en arrière.
+
 ## Sources
 
 - OpenCode, skills : https://opencode.ai/docs/skills

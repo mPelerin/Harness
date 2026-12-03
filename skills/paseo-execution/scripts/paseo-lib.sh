@@ -5,17 +5,17 @@
 
 PASEO_EXEC_VERSION="0.1"
 
-# Les scripts tournent sous baptiste : ses dépôts et ses worktrees lui appartiennent,
+# Les scripts tournent sous le compte non root qui possède les dépôts et les worktrees :
 # un git lancé en root y crée des fichiers root ou répond "dubious ownership".
 refuser_root() {
   if [ "$(id -u)" -eq 0 ]; then
-    echo "ECHEC lancer sous baptiste : sudo -n -u baptiste -H bash <script> ..." >&2
+    echo "ECHEC refus de root : lancer sous le compte qui possède les dépôts, sudo -n -u <compte> -H bash <script> ..." >&2
     exit 2
   fi
 }
 
-# La CLI paseo vit dans le home de baptiste.
-PATH="$HOME/.local/bin:$PATH"
+# La CLI paseo est souvent installée dans ~/.local/bin. Ajoutée en fin de PATH : un PATH choisi reste prioritaire.
+PATH="$PATH:$HOME/.local/bin"
 export PATH
 
 usage_et_sortie() { sed -n '2,/^$/p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2; }
@@ -95,7 +95,8 @@ lancer_commande() {
 #      au sommet d'un agent délégué, le shell de l'outil terminal d'Hermès au sommet d'une session orchestrée.
 # Résultat sur la sortie standard : mode|raison. Modes :
 #   orchestre    Hermès, sans agent entre lui et le script            -> orchestration permise
-#   autonome     chaîne lisible jusqu'à init, ni Hermès ni Paseo      -> permise sur demande explicite de l'utilisateur
+#   autonome     chaîne lisible jusqu'à init, ni Hermès ni Paseo      -> permise si l'utilisateur l'a activée
+#                (PASEO_EXEC_AUTONOME=1 posé au lancement de la session) et sans orchestration concurrente
 #   delegue      sous Paseo, ou un agent lancé par Hermès             -> interdite
 #   indetermine  chaîne illisible, coupée ou trop profonde            -> interdite
 # C'est un garde-fou contre l'erreur, pas contre un agent qui falsifierait son environnement.
@@ -133,31 +134,42 @@ detecter_contexte() {
   else echo "indetermine|chaîne de processus illisible ou incomplète"; fi
 }
 
-# À appeler au début d'un script qui prépare un lancement d'agents. $1 = 1 si l'utilisateur a demandé le
-# mode autonome (--demande-explicite). Quitte avec le code 3 quand l'orchestration est interdite.
+# Activation du mode autonome : PASEO_EXEC_AUTONOME=1, posée par l'utilisateur au lancement de sa session
+# (PASEO_EXEC_AUTONOME=1 claude). Le crochet la lit dans l'environnement de la session, pas dans la commande.
+autonome_active() { [ "${PASEO_EXEC_AUTONOME:-}" = "1" ]; }
+
+# À appeler au début d'un script qui prépare un lancement d'agents. $1 = 1 si l'agent transmet la demande
+# de l'utilisateur (--demande-explicite). Autonome : activation ET demande. Code 3 quand c'est interdit.
 exiger_orchestration() {
   local demande="${1:-0}" r mode raison
   r="$(detecter_contexte)"; mode="${r%%|*}"; raison="${r#*|}"
   case "$mode" in
     orchestre) ok "contexte : orchestré par Hermès ($raison)" ;;
     autonome)
-      if [ "$demande" -eq 1 ]; then ok "contexte : autonome, demandé explicitement ($raison)"
-      else printf 'ECHEC  contexte autonome sans --demande-explicite : l utilisateur doit demander paseo-execution\n'; exit 3; fi ;;
+      if [ "$demande" -eq 1 ] && autonome_active; then ok "contexte : autonome, activé et demandé explicitement ($raison)"
+      else printf 'ECHEC  contexte autonome : il faut PASEO_EXEC_AUTONOME=1 posé par l utilisateur ET --demande-explicite\n'; exit 3; fi ;;
     *) printf 'ECHEC  contexte %s : orchestration interdite (%s)\n' "$mode" "$raison"; exit 3 ;;
   esac
   CONTEXTE_MODE="$mode"
 }
 
-# Mode autonome seulement : aucune orchestration Hermès ne doit être active. Hermès pose le label
-# harness-orchestre=hermes sur chaque agent qu'il lance (paseo run --label harness-orchestre=hermes).
-# Un agent non fermé portant ce label, dans n'importe quel dossier, bloque le lancement.
+# Aucune autre orchestration ne doit être active. Chaque agent lancé porte le label harness-orchestre=hermes
+# (Hermès) ou harness-orchestre=autonome ; $1 = la valeur de l'AUTRE mode. Statuts Paseo : initializing et
+# running = orchestration active (refus) ; idle et closed ne bloquent pas ; error, statut inconnu ou liste
+# illisible = état ambigu (refus).
 verifier_pas_de_concurrence() {
-  command -v paseo >/dev/null 2>&1 || { echec "paseo introuvable : concurrence avec Hermès non contrôlable"; return; }
-  local actifs
-  if ! actifs="$(paseo ls -g --label harness-orchestre=hermes --json 2>/dev/null | jq -r '[.[] | select(.status != "closed")] | length' 2>/dev/null)" \
-     || ! [[ "$actifs" =~ ^[0-9]+$ ]]; then
-    echec "liste des agents Paseo illisible : concurrence avec Hermès non contrôlable"; return
+  local label="harness-orchestre=$1" liste etat
+  command -v paseo >/dev/null 2>&1 || { echec "paseo introuvable : concurrence ($label) non contrôlable"; return; }
+  if ! liste="$(paseo ls -g --label "$label" --json 2>/dev/null)" \
+     || ! etat="$(printf '%s' "$liste" | jq -r 'if type != "array" then "illisible"
+         elif any(.[]; (.status | IN("initializing", "running", "idle", "closed")) | not) then "ambigu"
+         else [.[] | select(.status == "initializing" or .status == "running")] | length | tostring end' 2>/dev/null)"; then
+    etat="illisible"
   fi
-  if [ "$actifs" -eq 0 ]; then ok "aucune orchestration Hermès active (label harness-orchestre=hermes)"
-  else echec "$actifs agent(s) lancés par Hermès sont encore ouverts : ne pas entrer en concurrence sur le même périmètre"; fi
+  case "$etat" in
+    0) ok "aucune orchestration active (label $label)" ;;
+    ambigu) echec "état ambigu (statut error ou inconnu) pour un agent $label : refus, décision humaine" ;;
+    ''|illisible|*[!0-9]*) echec "liste des agents Paseo illisible : concurrence ($label) non contrôlable" ;;
+    *) echec "$etat agent(s) $label en orchestration active (initializing ou running) : pas de concurrence" ;;
+  esac
 }

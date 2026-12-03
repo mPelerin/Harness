@@ -4,14 +4,18 @@
 #
 # Usage :
 #   paseo-installer-crochet.sh [--essai] [--retirer] [--settings FICHIER] [--contexte FICHIER]
+#   paseo-installer-crochet.sh --codex [--contexte FICHIER]
 #
 #   --essai            montre ce qui serait fait, n'écrit rien
 #   --retirer          enlève le crochet (et lui seul)
 #   --settings FICHIER réglages visés (défaut : ~/.claude/settings.json ; obligatoire en root)
 #   --contexte FICHIER paseo-contexte.sh à brancher (défaut : celui qui est à côté de ce script ; chemin du moteur installé)
+#   --codex            écrit sur la sortie standard le bloc de crochets au format Codex (hooks.json), sans rien
+#                      écrire nulle part : à relire, poser et approuver soi-même (voir references/limites-antirecursion.md)
 #
 # Ce que ça fait : ajoute sous hooks.PreToolUse une entrée "Bash|mcp__paseo__.*" qui lance
-# paseo-contexte.sh --hook-claude (le script voisin de celui-ci). Les autres réglages et les autres crochets
+# paseo-contexte.sh --hook-claude (le script voisin de celui-ci), suivi de "|| exit 2" : un crochet absent ou en
+# erreur refuse au lieu de laisser passer. Les autres réglages et les autres crochets
 # restent tels quels. Relancé, il ne crée aucun doublon et ne refait pas de sauvegarde. Avant toute écriture,
 # une copie est posée à côté : settings.json.bak.AAAAMMJJTHHMMSS.
 # C'est un garde-fou contre l'erreur d'un agent délégué, pas une frontière de sécurité contre un agent
@@ -20,11 +24,12 @@
 set -uo pipefail
 DIR_SCRIPT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
-ESSAI=0; RETIRER=0; SETTINGS=""; CONTEXTE="$DIR_SCRIPT/paseo-contexte.sh"
+ESSAI=0; RETIRER=0; CODEX=0; SETTINGS=""; CONTEXTE="$DIR_SCRIPT/paseo-contexte.sh"
 while [ $# -gt 0 ]; do
   case "$1" in
     --essai) ESSAI=1 ;;
     --retirer) RETIRER=1 ;;
+    --codex) CODEX=1 ;;
     --settings) shift; SETTINGS="${1:-}"; [ -n "$SETTINGS" ] || { echo "ECHEC --settings demande un fichier" >&2; exit 2; } ;;
     --contexte) shift; CONTEXTE="${1:-}"; [ -n "$CONTEXTE" ] || { echo "ECHEC --contexte demande un fichier" >&2; exit 2; } ;;
     -h|--help) sed -n '2,/^$/p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2 ;;
@@ -33,7 +38,7 @@ while [ $# -gt 0 ]; do
   shift
 done
 
-if [ -z "$SETTINGS" ]; then
+if [ -z "$SETTINGS" ] && [ "$CODEX" -eq 0 ]; then
   if [ "$(id -u)" -eq 0 ]; then
     echo "ECHEC en root, indiquer --settings : le réglage appartient à l'utilisateur, pas à root" >&2; exit 2
   fi
@@ -43,7 +48,7 @@ case "$CONTEXTE" in /*) ;; *) echo "ECHEC --contexte demande un chemin absolu" >
 [ -f "$CONTEXTE" ] || { echo "ECHEC script introuvable : $CONTEXTE" >&2; exit 2; }
 case "$CONTEXTE" in *[\"\'\\\ ]*|*$'\n'*) echo "ECHEC chemin du crochet avec un espace ou un guillemet" >&2; exit 2 ;; esac
 
-export CROCHET_SETTINGS="$SETTINGS" CROCHET_CONTEXTE="$CONTEXTE" CROCHET_ESSAI="$ESSAI" CROCHET_RETIRER="$RETIRER"
+export CROCHET_SETTINGS="$SETTINGS" CROCHET_CONTEXTE="$CONTEXTE" CROCHET_ESSAI="$ESSAI" CROCHET_RETIRER="$RETIRER" CROCHET_CODEX="$CODEX"
 exec python3 -I -c '
 import copy, datetime, json, os, shutil, sys, tempfile
 
@@ -53,7 +58,14 @@ essai = os.environ["CROCHET_ESSAI"] == "1"
 retirer = os.environ["CROCHET_RETIRER"] == "1"
 MARQUE = "paseo-contexte.sh --hook-claude"
 MATCHER = "Bash|mcp__paseo__.*"
-COMMANDE = "bash " + contexte + " --hook-claude"
+COMMANDE = "bash " + contexte + " --hook-claude || exit 2"
+
+if os.environ["CROCHET_CODEX"] == "1":
+    # Codex 0.173.0 : même protocole (JSON sur stdin, code 2 = refus). Matcher large : les noms d outils de
+    # Codex (shell, MCP) ne sont pas vérifiés ici, le classeur ignore ce qui n est pas Paseo.
+    print(json.dumps({"hooks": {"PreToolUse": [{"matcher": ".*", "hooks": [
+        {"type": "command", "command": COMMANDE, "timeout": 10}]}]}}, indent=2, ensure_ascii=False))
+    sys.exit(0)
 
 def die(msg):
     print("ECHEC " + msg, file=sys.stderr)

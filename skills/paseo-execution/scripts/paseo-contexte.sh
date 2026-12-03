@@ -4,14 +4,16 @@
 #
 # Usage :
 #   paseo-contexte.sh                 affiche "MODE orchestre|autonome|delegue|indetermine : raison"
-#                                     code 0 si orchestre ou autonome, 3 sinon
-#   paseo-contexte.sh --hook-claude   crochet PreToolUse de Claude Code : lit le JSON sur l'entrée standard et
-#                                     refuse (code 2) paseo run, send, schedule, import, clone, heartbeat create,
-#                                     workspace create ou agent run|send|import (et les outils MCP paseo create_agent,
-#                                     send_agent_prompt, create_schedule...) quand le contexte est delegue ou indetermine
+#                                     code 0 si orchestre, ou autonome activé (PASEO_EXEC_AUTONOME=1) ; 3 sinon
+#   paseo-contexte.sh --hook-claude   crochet PreToolUse (Claude Code, et Codex au même format) : lit le JSON
+#                                     sur l'entrée standard, le classe avec paseo-crochet.py et refuse (code 2)
+#                                     tout lancement, envoi, planification ou modification d'agent Paseo
+#                                     (CLI ou MCP) sauf : contexte orchestré, ou autonome activé sans
+#                                     orchestration Hermès active. Entrée illisible ou erreur = refus.
 #
 # Modes : voir detecter_contexte dans paseo-lib.sh. Orchestré : Hermès. Autonome : l'utilisateur a lancé
-# Claude Code lui-même (activation sur demande explicite). Délégué et indéterminé : aucune délégation.
+# sa session lui-même et l'a activée avec PASEO_EXEC_AUTONOME=1. Délégué et indéterminé : aucune délégation.
+# Limites exactes : references/limites-antirecursion.md.
 
 set -uo pipefail
 DIR_SCRIPT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -23,27 +25,26 @@ resultat="$(detecter_contexte)"; mode="${resultat%%|*}"; raison="${resultat#*|}"
 case "${1:-}" in
   '')
     printf 'MODE %s : %s\n' "$mode" "$raison"
-    case "$mode" in orchestre|autonome) exit 0 ;; *) exit 3 ;; esac ;;
+    if [ "$mode" = "orchestre" ] || { [ "$mode" = "autonome" ] && autonome_active; }; then exit 0; fi
+    [ "$mode" != "autonome" ] || echo "autonome non activé : l'utilisateur lance sa session avec PASEO_EXEC_AUTONOME=1" >&2
+    exit 3 ;;
   --hook-claude)
-    case "$mode" in orchestre|autonome) exit 0 ;; esac
-    commande="$(python3 -c '
-import json, re, sys
-try:
-    donnees = json.load(sys.stdin)
-except Exception:
-    donnees = {}
-outil = donnees.get("tool_name", "") if isinstance(donnees, dict) else ""
-commande = ((donnees.get("tool_input") or {}).get("command", "")) if isinstance(donnees, dict) else ""
-motif = r"(?:^|[\s;&|(`])(?:\S*/)?paseo(?:\s+--?[\w-]+(?:[ =]\S+)?)*\s+(?:run|send|schedule|import|clone|heartbeat\s+create|workspace\s+create|agent\s+(?:run|send|import))\b"
-mcp = r"^mcp__[A-Za-z0-9-]*paseo[A-Za-z0-9-]*__(?:create_agent|send_agent_prompt|create_schedule|create_heartbeat|create_workspace)$"
-bloque = bool(re.match(mcp, outil)) or (isinstance(commande, str) and bool(re.search(motif, commande)))
-print("oui" if bloque else "non")
-' 2>/dev/null)"
-    if [ "$commande" = "oui" ]; then
-      printf 'paseo-execution : contexte %s (%s). Une session déléguée ou de contexte inconnu ne lance, ne relance et ne planifie aucun agent Paseo. Rendre le résultat à l orchestrateur.\n' "$mode" "$raison" >&2
-      exit 2
+    classe="$(python3 -I "$DIR_SCRIPT/paseo-crochet.py" 2>/dev/null)"
+    [ "$classe" = "lecture" ] && exit 0
+    # Lancement, ou classement impossible : seul un contexte qui a le droit d'orchestrer passe.
+    [ "$mode" = "orchestre" ] && exit 0
+    motif="contexte $mode ($raison)"
+    if [ "$mode" = "autonome" ] && ! autonome_active; then
+      motif="contexte autonome non activé : l'utilisateur lance sa session avec PASEO_EXEC_AUTONOME=1"
+    elif [ "$mode" = "autonome" ] && [ "$classe" = "lancement" ]; then
+      concurrence="$(verifier_pas_de_concurrence hermes)"
+      [[ "$concurrence" == OK* ]] && exit 0       # sous-shell : on lit la ligne, pas NB_ECHECS
+      motif="contexte autonome : ${concurrence#ECHEC  }"
+    elif [ "$classe" != "lancement" ]; then
+      motif="$motif, appel illisible"
     fi
-    exit 0 ;;
+    printf 'paseo-execution : %s. Une session déléguée, non activée ou de contexte inconnu ne lance, ne relance, ne planifie ni ne modifie aucun agent Paseo. Rendre le résultat à l orchestrateur.\n' "$motif" >&2
+    exit 2 ;;
   -h|--help) sed -n '2,/^$/p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2 ;;
   *) echo "option inconnue : $1" >&2; exit 2 ;;
 esac
