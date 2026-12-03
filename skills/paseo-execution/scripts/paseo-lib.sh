@@ -115,7 +115,8 @@ detecter_contexte() {
     [[ "$ppid" =~ ^[0-9]+$ ]] || break
     # Seuls les premiers arguments comptent : le texte d'une commande lancée par un shell (argument de bash -c)
     # peut citer n'importe quel mot et ne prouve rien.
-    args=(); mapfile -d '' -t args < "$racine/$pid/cmdline" 2>/dev/null
+    [ -r "$racine/$pid/cmdline" ] || break
+    args=(); mapfile -d '' -t args < "$racine/$pid/cmdline" 2>/dev/null || break
     a0="${args[0]:-}"; a1="${args[1]:-}"; a2="${args[2]:-}"
     nom="${a0##*/}"; [ "$nom" = "node" ] && nom="${a1##*/}"
     case "$a0" in 'Paseo Daemon'*) vu_paseo=1 ;; esac
@@ -127,7 +128,9 @@ detecter_contexte() {
     if [ "$pid" -eq 1 ] || [ "$ppid" -le 1 ]; then atteint_init=1; break; fi
     pid="$ppid"; profondeur=$((profondeur + 1))
   done
-  if [ "$vu_paseo" -eq 1 ]; then echo "delegue|processus parent Paseo Daemon"
+  # Chaîne incomplète ou illisible : indéterminé, avant tout autre signal.
+  if [ "$atteint_init" -ne 1 ]; then echo "indetermine|chaîne de processus illisible ou incomplète"
+  elif [ "$vu_paseo" -eq 1 ]; then echo "delegue|processus parent Paseo Daemon"
   elif [ "$agent_sous_hermes" -eq 1 ]; then echo "delegue|agent Claude ou Codex lancé par Hermès"
   elif [ "$vu_hermes" -eq 1 ]; then echo "orchestre|session Hermès, sans agent intermédiaire"
   elif [ "$atteint_init" -eq 1 ]; then echo "autonome|chaîne lisible jusqu'à init, sans Hermès ni Paseo"
@@ -153,23 +156,27 @@ exiger_orchestration() {
   CONTEXTE_MODE="$mode"
 }
 
-# Aucune autre orchestration ne doit être active. Chaque agent lancé porte le label harness-orchestre=hermes
-# (Hermès) ou harness-orchestre=autonome ; $1 = la valeur de l'AUTRE mode. Statuts Paseo : initializing et
-# running = orchestration active (refus) ; idle et closed ne bloquent pas ; error, statut inconnu ou liste
-# illisible = état ambigu (refus).
+# Jamais deux orchestrations. Chaque agent lancé porte harness-orchestre=hermes (Hermès) ou
+# harness-orchestre=autonome ; $1 = la valeur de l'orchestration EN COURS. Tout agent qui ne la porte pas
+# (autre mode, sans label, autre outil) compte : initializing ou running = actif, refus ; idle et closed ne
+# bloquent pas ; error, statut inconnu ou liste illisible = ambigu, refus. Les agents de l'orchestration en
+# cours ne bloquent jamais : le pilote garde ses agents de dev et de revue.
 verifier_pas_de_concurrence() {
-  local label="harness-orchestre=$1" liste etat
-  command -v paseo >/dev/null 2>&1 || { echec "paseo introuvable : concurrence ($label) non contrôlable"; return; }
-  if ! liste="$(paseo ls -g --label "$label" --json 2>/dev/null)" \
-     || ! etat="$(printf '%s' "$liste" | jq -r 'if type != "array" then "illisible"
-         elif any(.[]; (.status | IN("initializing", "running", "idle", "closed")) | not) then "ambigu"
-         else [.[] | select(.status == "initializing" or .status == "running")] | length | tostring end' 2>/dev/null)"; then
+  local propre="harness-orchestre=$1" tous miens etat
+  command -v paseo >/dev/null 2>&1 || { echec "paseo introuvable : concurrence non contrôlable"; return; }
+  if ! tous="$(paseo ls -g --json 2>/dev/null)" || ! miens="$(paseo ls -g --label "$propre" --json 2>/dev/null)" \
+     || ! etat="$(jq -nr --argjson tous "$tous" --argjson miens "$miens" '
+         if ($tous | type) != "array" or ($miens | type) != "array" then "illisible"
+         else [$miens[].id] as $ids | [$tous[] | select(.id as $i | ($ids | index($i)) == null)] as $autres
+           | if any($autres[]; (.status | IN("initializing", "running", "idle", "closed")) | not) then "ambigu"
+             else [$autres[] | select(.status == "initializing" or .status == "running")] | length | tostring end
+         end' 2>/dev/null)"; then
     etat="illisible"
   fi
   case "$etat" in
-    0) ok "aucune orchestration active (label $label)" ;;
-    ambigu) echec "état ambigu (statut error ou inconnu) pour un agent $label : refus, décision humaine" ;;
-    ''|illisible|*[!0-9]*) echec "liste des agents Paseo illisible : concurrence ($label) non contrôlable" ;;
-    *) echec "$etat agent(s) $label en orchestration active (initializing ou running) : pas de concurrence" ;;
+    0) ok "aucun agent actif hors de l'orchestration $propre" ;;
+    ambigu) echec "état ambigu (statut error ou inconnu) d'un agent hors de l'orchestration $propre : refus, décision humaine" ;;
+    ''|illisible|*[!0-9]*) echec "liste des agents Paseo illisible : concurrence non contrôlable" ;;
+    *) echec "$etat agent(s) actif(s) (initializing ou running) hors de l'orchestration $propre : pas de concurrence" ;;
   esac
 }

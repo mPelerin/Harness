@@ -41,17 +41,20 @@ Disponible ne veut pas dire activé. `scripts/paseo-contexte.sh` donne le mode, 
 - Un agent délégué ne lance, ne relance, ne planifie ni ne modifie aucun agent : il rend son résultat au pilote.
 - Activation du mode autonome : l'utilisateur lance sa session avec `PASEO_EXEC_AUTONOME=1 claude`. Le crochet
   lit cette variable dans l'environnement de la session ; sans elle, autonome = refus.
-- Chaque agent porte `--label harness-orchestre=hermes` (orchestré) ou `harness-orchestre=autonome`. Au lancement,
-  le préflight et le crochet regardent les agents de l'autre mode : `initializing` ou `running` = orchestration
-  active, refus ; `idle` et `closed` ne bloquent pas ; `error`, autre statut ou liste illisible = ambigu, refus.
-  Si ce contrôle échoue, le préflight s'arrête avant tout Git.
+- Chaque agent porte `--label harness-orchestre=hermes` (orchestré) ou `harness-orchestre=autonome`. Au préflight
+  et à chaque lancement (CLI ou MCP), tout agent hors de l'orchestration en cours compte : `initializing` ou
+  `running` = actif, refus ; `idle` et `closed` ne bloquent pas ; `error`, autre statut ou liste illisible =
+  ambigu, refus. Les agents de l'orchestration en cours ne bloquent pas, et un envoi (`send`) à l'un d'eux
+  reste permis. Si ce contrôle échoue, le préflight s'arrête avant toute commande Git.
+- Préflight : base différente de `origin` ou commande Git en erreur = ECHEC ; `--sans-reseau` = INCOMPLET
+  (code 4), jamais "prêt".
 - Les deux modes suivent les mêmes règles : Harness, Ponytail, portes humaines. Seul l'orchestrateur choisit les modèles.
 - Crochet (`paseo-contexte.sh --hook-claude`, classement par `paseo-crochet.py`) : refuse hors contexte permis
   tout lancement, envoi, planification ou modification d'agent, CLI (`paseo run|send|schedule|terminal send-keys|agent ...`,
   y compris sous `bash -c`, `sudo -u`, `env`, `xargs`, `$(...)`) et MCP (`create_agent`, `run_schedule_once`,
-  `send_terminal_keys`, `kill_agent`... : tout outil `mcp__paseo__` hors consultation). La consultation (`ls`, `logs`,
-  `inspect`, `status`, `wait`, `provider ls|models`, `list_*`) et le reste de Bash passent. Entrée illisible ou
-  crochet en erreur = refus. Réglage de `~/.claude/settings.json`, à valider par l'utilisateur :
+  `send_terminal_keys`, `kill_agent`... : tout outil `mcp__...paseo...` hors consultation, casse ignorée). La
+  consultation (`ls`, `logs`, `inspect`, `status`, `wait`, `provider ls|models`, `list_*`) et le reste de Bash
+  passent. Entrée illisible ou crochet en erreur = refus, dans tous les contextes. Réglage de `~/.claude/settings.json`, à valider par l'utilisateur :
   `paseo-installer-crochet.sh --essai`, puis sans `--essai` (sauvegarde, aucun doublon, `--retirer` n'enlève que
   ce crochet). Codex : `paseo-installer-crochet.sh --codex` écrit le bloc sur la sortie standard, rien d'autre.
 - Garde-fou contre l'erreur, pas une frontière de sécurité. Voies non fermées, garanties de l'auditeur Codex et

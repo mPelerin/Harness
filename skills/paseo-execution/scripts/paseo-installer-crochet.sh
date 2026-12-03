@@ -57,7 +57,9 @@ contexte = os.environ["CROCHET_CONTEXTE"]
 essai = os.environ["CROCHET_ESSAI"] == "1"
 retirer = os.environ["CROCHET_RETIRER"] == "1"
 MARQUE = "paseo-contexte.sh --hook-claude"
-MATCHER = "Bash|mcp__paseo__.*"
+# Filtre Claude Code (expression régulière, sans option de casse) : Bash et tout outil MCP dont le nom
+# contient paseo, quelle que soit la casse (mcp__Paseo__..., mcp__team_paseo__..., mcp__team-paseo__...).
+MATCHER = "Bash|mcp__.*[Pp][Aa][Ss][Ee][Oo].*"
 COMMANDE = "bash " + contexte + " --hook-claude || exit 2"
 
 if os.environ["CROCHET_CODEX"] == "1":
@@ -138,11 +140,14 @@ a1 = {k: v for k, v in avant.items() if k != "hooks"}
 a2 = {k: v for k, v in apres.items() if k != "hooks"}
 h1 = {k: v for k, v in avant.get("hooks", {}).items() if k != "PreToolUse"}
 h2 = {k: v for k, v in apres.get("hooks", {}).items() if k != "PreToolUse"}
-autres_avant = [g for g in avant.get("hooks", {}).get("PreToolUse", []) if not est_a_nous(g)]
-autres_apres = [g for g in apres.get("hooks", {}).get("PreToolUse", []) if not est_a_nous(g)]
+def autres(donnees):
+    # chaque crochet qui n est pas le nôtre, avec son filtre : un groupe mixte garde les siens
+    return [(g.get("matcher"), json.dumps(h, sort_keys=True)) for g in donnees.get("hooks", {}).get("PreToolUse", [])
+            if isinstance(g, dict) and isinstance(g.get("hooks"), list) for h in g["hooks"] if not est_le_notre(h)]
+autres_avant, autres_apres = autres(avant), autres(apres)
 if a1 != a2 or h1 != h2:
     die("controle interne : un autre reglage aurait change, rien n est ecrit")
-if action in ("installé", "mis à jour", "déjà installé") and autres_avant != autres_apres:
+if autres_avant != autres_apres:
     die("controle interne : un autre crochet aurait change, rien n est ecrit")
 
 if apres == avant:

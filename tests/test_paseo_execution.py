@@ -61,9 +61,41 @@ def executable(chemin, texte):
     assert en_utilisateur("chmod", "755", str(chemin)).returncode == 0
 
 
-FAUX_PASEO = '#!/bin/sh\ncase "$1" in\n  ls) cat "$FAUX_PASEO_LS"; exit "${FAUX_PASEO_CODE:-0}" ;;\nesac\necho "faux paseo : $*" >&2\nexit 9\n'
-FAUX_GH = ('#!/bin/sh\ncase "$*" in\n  *check-runs*) f="$FAUX_GH_RUNS" ;;\n  *rules/branches*) f="$FAUX_GH_RULES" ;;\n'
-           '  *) exit 9 ;;\nesac\n[ -f "$f" ] || exit 1\ncat "$f"\n')
+# Faux paseo : n'accepte que `ls -g --json [--label k=v]`, filtre par label comme le démon.
+FAUX_PASEO = """#!/bin/sh
+[ "$1" = ls ] || { echo "faux paseo : $*" >&2; exit 9; }
+shift; g=0; j=0; label=""
+while [ $# -gt 0 ]; do
+  case "$1" in -g) g=1 ;; --json) j=1 ;; --label) label="$2"; shift ;; *) echo "faux paseo : option $1" >&2; exit 9 ;; esac
+  shift
+done
+[ "$g$j" = 11 ] || { echo "faux paseo : -g et --json attendus" >&2; exit 9; }
+if [ -z "$label" ]; then cat "$FAUX_PASEO_LS"
+else jq -c --arg k "${label%%=*}" --arg v "${label#*=}" '[.[] | select((.labels // {})[$k] == $v)]' "$FAUX_PASEO_LS" 2>/dev/null || cat "$FAUX_PASEO_LS"
+fi
+exit "${FAUX_PASEO_CODE:-0}"
+"""
+# Faux gh : ne répond que pour le SHA attendu (FAUX_GH_SHA) et les règles de la base preprod.
+FAUX_GH = """#!/bin/sh
+case "$*" in
+  "api repos/compte/depot/commits/$FAUX_GH_SHA/check-runs?per_page=100") f="$FAUX_GH_RUNS" ;;
+  "api repos/compte/depot/rules/branches/preprod") f="$FAUX_GH_RULES" ;;
+  *) echo "faux gh : $*" >&2; exit 9 ;;
+esac
+[ -f "$f" ] || exit 1
+cat "$f"
+"""
+# Faux git : journalise chaque appel, et tombe en panne sur demande (FAUX_GIT_PANNE).
+FAUX_GIT = """#!/bin/sh
+[ -z "$FAUX_GIT_JOURNAL" ] || printf '%s\\n' "$*" >> "$FAUX_GIT_JOURNAL"
+for a in "$@"; do
+  case "$a" in
+    status) [ "$FAUX_GIT_PANNE" = status ] && exit 128 ;;
+    ls-remote) if [ "$FAUX_GIT_PANNE" = ls-remote ]; then "$VRAI_GIT" "$@"; exit 128; fi ;;
+  esac
+done
+exec "$VRAI_GIT" "$@"
+"""
 
 
 class DepotJetable(unittest.TestCase):
@@ -79,6 +111,9 @@ class DepotJetable(unittest.TestCase):
         en_utilisateur("mkdir", "-p", str(cls.faux))
         executable(cls.faux / "paseo", FAUX_PASEO)
         executable(cls.faux / "gh", FAUX_GH)
+        cls.faux_git = cls.base / "faux git"
+        en_utilisateur("mkdir", "-p", str(cls.faux_git))
+        executable(cls.faux_git / "git", FAUX_GIT)
         cls.ls_vide = cls.base / "ls vide.json"
         ecrire(cls.ls_vide, "[]\n")
         cls.origin = cls.base / "origine essai.git"
@@ -111,6 +146,7 @@ class DepotJetable(unittest.TestCase):
                             "import unittest\n\nclass S(unittest.TestCase):\n    def test_salit(self):\n"
                             "        open('trace.txt', 'w').write('x')\n"},
                     "Test qui salit l'arbre")
+        cls.branche("t12", {"code/été.py": "x = 1\n"}, "Ajouter un fichier accentué")
         git(cls.depot, "checkout", "-q", "-b", "t11", "preprod")
         git(cls.depot, "mv", "code/calc.py", "code/calc2.py")
         git(cls.depot, "commit", "-q", "-m", "Renommer calc")
@@ -145,7 +181,7 @@ class DepotJetable(unittest.TestCase):
     def bash(self, script, *args, chaine=CHAINE_ORCHESTRE, env=None, chemin_avant=None):
         """Lance un script avec les doublures en tête du PATH, HOME jetable et un contexte fabriqué."""
         variables = {"PATH": f"{chemin_avant + ':' if chemin_avant else ''}{self.faux}:{os.environ['PATH']}",
-                     "HOME": str(self.base), "FAUX_PASEO_LS": str(self.ls_vide),
+                     "HOME": str(self.base), "FAUX_PASEO_LS": str(self.ls_vide), "VRAI_GIT": shutil.which("git"),
                      # HOME jetable : pas d'identité Git, que `git merge --no-commit` exige (aucun commit n'est fait)
                      "GIT_AUTHOR_NAME": "Essai", "GIT_AUTHOR_EMAIL": "essai@example.com",
                      "GIT_COMMITTER_NAME": "Essai", "GIT_COMMITTER_EMAIL": "essai@example.com",
@@ -161,7 +197,7 @@ class DepotJetable(unittest.TestCase):
 
 class TestPreflight(DepotJetable):
     def lancer(self, *args):
-        return self.bash(PREFLIGHT, "--depot", str(self.depot), "--sans-reseau", *args)
+        return self.bash(PREFLIGHT, "--depot", str(self.depot), *args)
 
     def test_refuse_root(self):
         """Sans être root : un faux `id` répond 0, le script doit refuser sans citer de compte personnel."""
@@ -245,7 +281,7 @@ class TestPreflight(DepotJetable):
         git(self.depot, "checkout", "-q", "preprod")
         git(self.depot, "fetch", "-q", "origin", "preprod")
         git(self.depot, "reset", "-q", "--hard", "origin/preprod")
-        for b in ("t5", "t6", "t7", "t8", "t9", "t10", "t11"):
+        for b in git(self.depot, "for-each-ref", "--format=%(refname:short)", "refs/heads/t*").split():
             git(self.depot, "rebase", "-q", "preprod", b)
         git(self.depot, "checkout", "-q", "t5")
 
@@ -282,8 +318,45 @@ class TestPreflight(DepotJetable):
         self.assertIn("ont divergé", r.stdout)
 
     def test_etat_distant_inconnu_refuse(self):
-        r = self.bash(PREFLIGHT, "--depot", str(self.depot), "--base", "nexiste-pas-a-distance")
+        """Base locale présente, absente d'origin : refus à cause du distant, pas de la base locale."""
+        git(self.depot, "branch", "locale-seule", "preprod")
+        self.addCleanup(git, self.depot, "branch", "-q", "-D", "locale-seule")
+        r = self.lancer("--base", "locale-seule")
         self.assertEqual(r.returncode, 1, r.stdout)
+        self.assertIn("base locale locale-seule", r.stdout)
+        self.assertIn("illisible par ls-remote", r.stdout)
+
+    def test_git_en_panne_vaut_echec_sans_changement(self):
+        self.addCleanup(self.remettre_en_etat)
+        self.avancer_origin("panne")
+        git(self.depot, "checkout", "-q", "preprod")
+        avant = self.references()
+        for panne in ("status", "ls-remote"):
+            with self.subTest(panne=panne):
+                r = self.bash(PREFLIGHT, "--depot", str(self.depot), "--base", "preprod", "--avancer",
+                              chemin_avant=str(self.faux_git), env={"FAUX_GIT_PANNE": panne})
+                self.assertEqual(r.returncode, 1, r.stdout)
+                self.assertEqual(self.references(), avant)
+                self.assertFalse((self.depot / "panne.txt").exists())
+        # ls-remote qui imprime le bon SHA puis échoue, base à jour : pas de succès non plus.
+        git(self.depot, "fetch", "-q", "origin", "preprod")
+        git(self.depot, "merge", "-q", "--ff-only", "origin/preprod")
+        r = self.bash(PREFLIGHT, "--depot", str(self.depot), "--base", "preprod",
+                      chemin_avant=str(self.faux_git), env={"FAUX_GIT_PANNE": "ls-remote"})
+        self.assertEqual(r.returncode, 1, r.stdout)
+
+    def test_sans_reseau_n_est_jamais_pret(self):
+        r = self.lancer("--sans-reseau")
+        self.assertEqual(r.returncode, 4, r.stdout)
+        self.assertIn("INCOMPLET", r.stdout)
+
+    def test_concurrence_avant_toute_lecture_git(self):
+        journal = self.base / "journal git.txt"
+        ls = self.json_jetable("ls actif2.json", [{"id": "b", "status": "running", "labels": {}}])
+        r = self.bash(PREFLIGHT, "--depot", str(self.depot), "--base", "preprod", chemin_avant=str(self.faux_git),
+                      env={"FAUX_PASEO_LS": ls, "FAUX_GIT_JOURNAL": str(journal)})
+        self.assertEqual(r.returncode, 1, r.stdout)
+        self.assertFalse(journal.exists() and journal.read_text().strip(), "aucun appel git avant le refus")
 
     def test_concurrence_echouee_aucun_changement_git(self):
         self.addCleanup(self.remettre_en_etat)
@@ -293,7 +366,7 @@ class TestPreflight(DepotJetable):
         ls = self.json_jetable("ls actif.json", [{"id": "a", "status": "running", "labels": {"harness-orchestre": "autonome"}}])
         r = self.bash(PREFLIGHT, "--depot", str(self.depot), "--base", "preprod", "--avancer", env={"FAUX_PASEO_LS": ls})
         self.assertEqual(r.returncode, 1, r.stdout)
-        self.assertIn("orchestration active", r.stdout)
+        self.assertIn("hors de l'orchestration harness-orchestre=hermes", r.stdout)
         self.assertEqual(self.references(), avant)
         self.assertFalse((self.depot / "concurrence.txt").exists())
 
@@ -390,7 +463,7 @@ class TestVerifier(DepotJetable):
         self.assertNotIn("tests : code 0", r.stdout)
 
     def ci(self, runs, regles=None, code_attendu=1):
-        env = {}
+        env = {"FAUX_GH_SHA": git(self.depot, "rev-parse", "t5")}
         if runs is not None:
             env["FAUX_GH_RUNS"] = self.json_jetable("runs.json", runs)
         if regles is not None:
@@ -400,8 +473,8 @@ class TestVerifier(DepotJetable):
         return r.stdout
 
     @staticmethod
-    def cr(nom, status="completed", conclusion="success"):
-        return {"name": nom, "status": status, "conclusion": conclusion}
+    def cr(nom, status="completed", conclusion="success", app=1):
+        return {"name": nom, "status": status, "conclusion": conclusion, "app": {"id": app}}
 
     def test_ci_verte_seulement_si_tout_reussit_sur_le_sha(self):
         regle = [{"type": "required_status_checks", "parameters": {"required_status_checks": [{"context": "tests"}]}}]
@@ -435,6 +508,31 @@ class TestVerifier(DepotJetable):
         with self.subTest("règles illisibles"):
             sortie = self.ci({"check_runs": [self.cr("tests")]}, None)
             self.assertIn("INCOMPLET", sortie)
+
+    def test_ci_sur_preuves_partielles_n_est_pas_verte(self):
+        regle_app = [{"type": "required_status_checks", "parameters": {"required_status_checks": [
+            {"context": "tests", "integration_id": 42}]}}]
+        cas = {
+            "autre application": ({"total_count": 1, "check_runs": [self.cr("tests", app=7)]}, regle_app),
+            "page incomplète": ({"total_count": 101, "check_runs": [self.cr("tests", app=42)]}, regle_app),
+            "aucune règle": ({"total_count": 1, "check_runs": [self.cr("tests")]}, []),
+        }
+        for nom, (runs, regles) in cas.items():
+            with self.subTest(nom):
+                self.assertIn("INCOMPLET", self.ci(runs, regles))
+        self.ci({"total_count": 1, "check_runs": [self.cr("tests", app=42)]}, regle_app, 0)
+
+    def test_tests_qui_deplacent_la_base(self):
+        sha = git(self.depot, "rev-parse", "preprod")
+        self.addCleanup(git, self.depot, "branch", "-f", "preprod", sha)
+        r = self.lancer("--verif", "git branch -f preprod HEAD")
+        self.assertEqual(r.returncode, 1, r.stdout)
+        self.assertIn("après les tests : références modifiées", r.stdout)
+
+    def test_nom_de_fichier_accentue_dans_le_perimetre(self):
+        r = self.lancer("--autorises", "code", branche="t12")
+        self.assertEqual(r.returncode, 0, r.stdout)
+        self.assertIn("code/été.py", r.stdout)
 
     def test_worktree_pas_un_depot(self):
         r = self.bash(VERIFIER, "--worktree", "/tmp", "--base", "preprod")
@@ -634,6 +732,16 @@ class TestContexte(unittest.TestCase):
         profonde = [(1000 + i, 1001 + i, ["bash", "x"]) for i in range(60)]
         self.assertEqual(contexte(profonde)[0], "indetermine")                       # chaîne trop longue
 
+    def test_chaine_incomplete_avant_tout_signal(self):
+        with tempfile.TemporaryDirectory() as d:
+            arbre(d, CHAINE_AUTONOME)
+            (Path(d) / "80" / "cmdline").unlink()          # parent dont la ligne de commande est illisible
+            e = {**ENV_PROPRE, **ACTIVATION, "PASEO_EXEC_TEST": "1", "PASEO_EXEC_PROC": d, "PASEO_EXEC_PID": "100"}
+            r = subprocess.run(["bash", str(CONTEXTE)], capture_output=True, text=True, env=e)
+        self.assertEqual((r.stdout.split()[1], r.returncode), ("indetermine", 3), r.stdout)
+        coupee = [(100, 60, ["bash", "x"]), (60, 55, HERMES_SHELL[2])]   # shell Hermès, parent 55 absent
+        self.assertEqual(contexte(coupee), ("indetermine", 3))
+
     def test_vrai_contexte_de_cette_session(self):
         """La session qui lance les tests est Hermès : le vrai arbre de processus doit le dire."""
         if os.environ.get("HERMES_AGENT") != "true":
@@ -746,6 +854,60 @@ class TestCrochetClaude(unittest.TestCase):
         r = self.lancer("ls -la", env={"PATH": str(vide)})
         self.assertEqual(r.returncode, 2, r.stderr)
 
+    def test_erreur_refusee_dans_tous_les_contextes(self):
+        entrees = (b"{", b"pas du json", b"[]", b"null", {"tool_name": "Bash"}, {"tool_name": "Bash", "tool_input": []},
+                   {"tool_name": "Bash", "tool_input": {}}, {"tool_name": "Bash", "tool_input": {"command": ""}},
+                   {"tool_name": "Bash", "tool_input": {"command": 3}}, {"tool_name": "Read", "tool_input": []},
+                   f'{P} run "x')
+        contextes = {"orchestre": (CHAINE_ORCHESTRE, None), "autonome": (CHAINE_AUTONOME, ACTIVATION),
+                     "delegue": (None, None), "indetermine": ([SCRIPT_BAS], ACTIVATION)}
+        for nom, (chaine, env) in contextes.items():
+            for entree in entrees:
+                with self.subTest(contexte=nom, entree=entree):
+                    self.assertEqual(self.lancer(entree, chaine=chaine, env=env).returncode, 2)
+
+    def test_concurrence_au_lancement_en_contexte_orchestre(self):
+        def agents(statut, label=None):
+            return self.ls([{"id": "b", "status": statut, "labels": {"harness-orchestre": label} if label else {}}], "autres.json")
+        lancements = (f"{P} run x", self.mcp("create_agent"), self.mcp("run_schedule_once"), self.mcp("create_schedule"))
+        envois = (f"{P} send a1 suite", self.mcp("send_agent_prompt"))
+        attendu = {("running", None): 2, ("initializing", "autonome"): 2, ("error", None): 2, ("autre", None): 2,
+                   ("idle", None): 0, ("closed", None): 0, ("running", "hermes"): 0}
+        for (statut, label), code in attendu.items():
+            for entree in lancements:
+                with self.subTest(statut=statut, label=label, entree=entree):
+                    r = self.lancer(entree, chaine=CHAINE_ORCHESTRE, env={"FAUX_PASEO_LS": agents(statut, label)})
+                    self.assertEqual(r.returncode, code, r.stderr)
+            for entree in envois:   # le pilote relance ses agents idle même si un autre agent travaille
+                with self.subTest(statut=statut, label=label, envoi=entree):
+                    r = self.lancer(entree, chaine=CHAINE_ORCHESTRE, env={"FAUX_PASEO_LS": agents(statut, label)})
+                    self.assertEqual(r.returncode, 0, r.stderr)
+        r = self.lancer(f"{P} run x", chaine=CHAINE_ORCHESTRE, env={"FAUX_PASEO_LS": self.ls("pas du json", "autres.json")})
+        self.assertEqual(r.returncode, 2)
+
+    def test_mots_cles_redirections_et_lignes_du_shell(self):
+        for c in (f"if true; then {P} run x; fi", f"if false; then :; else {P} run x; fi", f"while true; do {P} send a b; done",
+                  f"for i in 1; do {P} run x; done", f"{{ {P} run x; }}", f"! {P} run x", f"time {P} run x",
+                  f"case a in a) {P} run x;; esac", f"echo a\n{P} run x", f"2>/dev/null {P} run x", f"> f {P} run x",
+                  f"{P} \\\nrun x", f"eval '{P} run x'", f"cat <({P} run x)", f"(({P} run x))", f"echo $(echo $({P} run x))"):
+            with self.subTest(commande=c):
+                self.assertEqual(self.lancer(c.replace("\\n", "\n")).returncode, 2)
+
+    def test_noms_mcp_paseo_insensibles_a_la_casse(self):
+        for outil in ("mcp__Paseo__kill_agent", "mcp__team_paseo__kill_agent", "mcp__team-paseo__kill_agent",
+                      "mcp__PASEO__create_agent", "MCP__paseo__run_schedule_once"):
+            with self.subTest(outil=outil):
+                self.assertEqual(self.lancer({"tool_name": outil, "tool_input": {}}).returncode, 2)
+        self.assertEqual(self.lancer({"tool_name": "mcp__Paseo__list_agents", "tool_input": {}}).returncode, 0)
+
+    def test_apostrophes_simples_sans_substitution(self):
+        for c in (f"printf '%s' '$({P} run x)'", f"echo '`{P} run x`'", f"git commit -m 'voir $({P} run)'"):
+            with self.subTest(commande=c):
+                self.assertEqual(self.lancer(c).returncode, 0, self.lancer(c).stderr)
+        for c in (f'printf "%s" "$({P} run x)"', f"echo 'a' \"$({P} run x)\"", f"echo '$(x)'$({P} run x)"):
+            with self.subTest(commande=c):
+                self.assertEqual(self.lancer(c).returncode, 2)
+
     def test_indetermine_refuse_les_voies_indirectes(self):
         for entree in (self.mcp("run_schedule_once"), f"bash -c '{P} send a b'"):
             with self.subTest(entree=entree):
@@ -782,8 +944,7 @@ class TestGardeOrchestration(DepotJetable):
     """Les scripts qui préparent un lancement refusent hors orchestration, avant de toucher au dépôt."""
 
     def lancer(self, script, *args, chaine=CHAINE_ORCHESTRE, env=None):
-        reseau = ["--sans-reseau"] if script == PREFLIGHT else []
-        return self.bash(script, "--depot", str(self.depot), *reseau, *args, chaine=chaine, env=env)
+        return self.bash(script, "--depot", str(self.depot), *args, chaine=chaine, env=env)
 
     def test_delegue_refuse_preflight_et_combine(self):
         for script, extra in ((PREFLIGHT, []), (COMBINE, ["--base", "preprod", "--branche", "t5", "--branche", "t6"])):
@@ -804,7 +965,7 @@ class TestGardeOrchestration(DepotJetable):
                 r = self.lancer(PREFLIGHT, *args, chaine=CHAINE_AUTONOME, env=env)
                 self.assertEqual(r.returncode, code, r.stdout + r.stderr)
         self.assertIn("autonome, activé et demandé explicitement", r.stdout)
-        self.assertIn("aucune orchestration active (label harness-orchestre=hermes)", r.stdout)
+        self.assertIn("aucun agent actif hors de l'orchestration harness-orchestre=autonome", r.stdout)
 
     def test_concurrence_selon_le_statut(self):
         attendu = {"idle": 0, "closed": 0, "initializing": 1, "running": 1, "error": 1, "autre": 1}
@@ -822,7 +983,7 @@ class TestGardeOrchestration(DepotJetable):
         r = self.lancer(PREFLIGHT)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertIn("orchestré par Hermès", r.stdout)
-        self.assertIn("label harness-orchestre=autonome", r.stdout)
+        self.assertIn("aucun agent actif hors de l'orchestration harness-orchestre=hermes", r.stdout)
 
     def test_verifier_reste_utilisable_par_un_agent_delegue(self):
         r = self.bash(VERIFIER, "--worktree", str(self.depot), "--base", "preprod", chaine=None, env={"PASEO_AGENT_ID": "x"})
@@ -914,7 +1075,7 @@ class TestInstallationCrochet(unittest.TestCase):
         self.assertEqual(apres["hooks"]["PreToolUse"][0], self.EXISTANT["hooks"]["PreToolUse"][0])
         notres = self.crochets_notres(apres)
         self.assertEqual(len(notres), 1)
-        self.assertEqual(notres[0]["matcher"], "Bash|mcp__paseo__.*")
+        self.assertEqual(notres[0]["matcher"], "Bash|mcp__.*[Pp][Aa][Ss][Ee][Oo].*")
         self.assertIn(str(SCRIPTS / "paseo-contexte.sh"), notres[0]["hooks"][0]["command"])
         self.assertEqual(len(self.sauvegardes()), 1)
         self.assertEqual(json.loads(self.sauvegardes()[0].read_text(encoding="utf-8")), self.EXISTANT)
@@ -939,6 +1100,30 @@ class TestInstallationCrochet(unittest.TestCase):
         notres = self.crochets_notres(self.lire())
         self.assertEqual(len(notres), 1)
         self.assertNotIn("/ancien/chemin", notres[0]["hooks"][0]["command"])
+
+    def test_mise_a_jour_dans_un_groupe_mixte(self):
+        mixte = {"hooks": {"PreToolUse": [{"matcher": "Bash", "hooks": [
+            {"type": "command", "command": "bash /ancien/paseo-contexte.sh --hook-claude"},
+            {"type": "command", "command": "echo autre"}]}]}}
+        self.ecrire(mixte)
+        r = self.lancer()
+        self.assertEqual(r.returncode, 0, r.stderr)
+        apres = self.lire()["hooks"]["PreToolUse"]
+        commandes = [h["command"] for g in apres for h in g["hooks"]]
+        self.assertIn("echo autre", commandes)
+        self.assertEqual(sum("--hook-claude" in c for c in commandes), 1)
+        self.assertFalse(any("/ancien/" in c for c in commandes))
+        self.assertEqual(self.lancer("--retirer").returncode, 0)
+        self.assertEqual([h["command"] for g in self.lire()["hooks"]["PreToolUse"] for h in g["hooks"]], ["echo autre"])
+
+    def test_filtre_installe_couvre_les_variantes(self):
+        self.ecrire(self.EXISTANT)
+        self.assertEqual(self.lancer().returncode, 0)
+        filtre = self.crochets_notres(self.lire())[0]["matcher"]
+        for nom in ("Bash", "mcp__paseo__kill_agent", "mcp__Paseo__kill_agent", "mcp__team_paseo__x", "mcp__team-PASEO__x"):
+            with self.subTest(nom=nom):
+                self.assertTrue(re.fullmatch(filtre, nom), filtre)
+        self.assertIsNone(re.fullmatch(filtre, "Read"))
 
     def test_essai_n_ecrit_rien(self):
         self.ecrire(self.EXISTANT)

@@ -116,9 +116,12 @@ else
 fi
 
 # --- Fichiers touchés -------------------------------------------------------------
-# --no-renames : un fichier renommé compte sous son ancien ET son nouveau nom.
+# --no-renames : un fichier renommé compte sous son ancien ET son nouveau nom. -z : noms bruts, accents
+# compris, jamais cités ni échappés par Git.
+perimetre() { git -C "$racine" diff -z --no-renames --name-only "$base_ref...HEAD" | tr '\0' '\n'; }
+references() { git -C "$racine" for-each-ref --format='%(refname) %(objectname)'; }
 touches=()
-if ! liste="$(git -C "$racine" diff --no-renames --name-only "$base_ref...HEAD")"; then
+if ! liste="$(perimetre)"; then
   echec "git diff $base...HEAD impossible : périmètre non contrôlé"
 elif [ -n "$liste" ]; then
   mapfile -t touches <<< "$liste"
@@ -139,6 +142,7 @@ fi
 
 # --- Tests, relancés par le pilote ---------------------------------------------------
 if [ -n "$verif" ]; then
+  refs_avant="$(references)" || echec "références illisibles avant les tests"
   cible="$racine"; [ -z "$dossier_verif" ] || cible="$racine/$dossier_verif"
   if [ -d "$cible" ]; then
     sortie="$(lancer_commande "$cible" "$verif" 2>&1)"; code=$?
@@ -149,6 +153,13 @@ if [ -n "$verif" ]; then
     apres="$(git -C "$racine" rev-parse --verify HEAD 2>/dev/null)"
     [ "$apres" = "$head_sha" ] || echec "après les tests : HEAD ${apres:0:12} différent de ${head_sha:0:12}"
     controler_arbre "après les tests : "
+    # Base, branches, références distantes et périmètre : rien ne doit avoir bougé.
+    if ! refs_apres="$(references)" || [ "$refs_apres" != "$refs_avant" ]; then
+      echec "après les tests : références modifiées ou illisibles (base, branches) : verdict de périmètre caduc"
+    fi
+    if ! liste_apres="$(perimetre)" || [ "$liste_apres" != "$liste" ]; then
+      echec "après les tests : périmètre recalculé différent ou illisible"
+    fi
   else
     echec "dossier de vérification absent : ${dossier_verif:-.}"
   fi
@@ -158,14 +169,15 @@ fi
 
 # --- Ce qui est sur GitHub ------------------------------------------------------------
 if [ -n "$pousse" ]; then
-  distant="$(git -C "$racine" ls-remote origin "refs/heads/$pousse" 2>/dev/null | awk '{print $1}')"
-  if [ -z "$distant" ]; then echec "origin ne porte pas la branche $pousse"
+  if ! distant="$(git -C "$racine" ls-remote origin "refs/heads/$pousse" 2>/dev/null | awk '{print $1}')"; then
+    echec "ls-remote origin $pousse impossible"
+  elif [ -z "$distant" ]; then echec "origin ne porte pas la branche $pousse"
   elif [ "$distant" = "$head_sha" ]; then ok "ls-remote origin $pousse = HEAD (${head_sha:0:12})"
   else echec "ls-remote origin $pousse = ${distant:0:12}, HEAD = ${head_sha:0:12}"; fi
 fi
 if [ -n "$main_sha" ]; then
-  main_distant="$(git -C "$racine" ls-remote origin refs/heads/main 2>/dev/null | awk '{print $1}')"
-  case "$main_distant" in
+  main_distant="$(git -C "$racine" ls-remote origin refs/heads/main 2>/dev/null | awk '{print $1}')" || main_distant=""
+  case "${main_distant:-illisible}" in
     "$main_sha"*) ok "main inchangé (${main_distant:0:12})" ;;
     *) echec "main a bougé : ${main_distant:0:12}, attendu $main_sha" ;;
   esac
@@ -173,31 +185,36 @@ fi
 if [ -n "$depot_gh" ]; then
   # Contrôles du SHA exact (check-runs : chaque job d'Actions et chaque application). Vert = tous
   # "completed/success". Échec = failure, timed_out, startup_failure. Tout le reste = INCOMPLET.
+  # shortcut: une seule page de 100 contrôles ; au-delà (total_count plus grand) = INCOMPLET, paginer si ça arrive.
   if ! json="$(gh api "repos/$depot_gh/commits/$head_sha/check-runs?per_page=100" 2>/dev/null)" \
-     || ! runs="$(printf '%s' "$json" | jq -r '.check_runs[] | "\(.name)\t\(.status)\t\(.conclusion // "-")"' 2>/dev/null)"; then
+     || ! runs="$(printf '%s' "$json" | jq -r '.check_runs[] | "\(.name)\t\(.status)\t\(.conclusion // "-")\t\(.app.id // "-")"' 2>/dev/null)"; then
     incomplet "CI de ${head_sha:0:12} illisible (gh api ou réponse inattendue) : rien n'est prouvé"
+  elif printf '%s\n' "$runs" | awk -F'\t' '$3 ~ /^(failure|timed_out|startup_failure)$/ {e = 1} END {exit !e}'; then
+    echec "CI de ${head_sha:0:12} : $(printf '%s\n' "$runs" | awk -F'\t' '{printf "%s%s=%s/%s", NR > 1 ? ", " : "", $1, $2, $3}')"
+  elif ! printf '%s' "$json" | jq -e '(.total_count | type) == "number" and .total_count == (.check_runs | length)' >/dev/null 2>&1; then
+    incomplet "CI de ${head_sha:0:12} : liste partielle (total_count différent du nombre reçu), rien n'est prouvé"
   elif [ -z "$runs" ]; then
     incomplet "CI de ${head_sha:0:12} : aucun contrôle à $(date -u +%H:%M) UTC (ne pas conclure \"absente\" avant 15 min)"
   else
     resume="$(printf '%s\n' "$runs" | awk -F'\t' '{printf "%s%s=%s/%s", NR > 1 ? ", " : "", $1, $2, $3}')"
-    if printf '%s\n' "$runs" | awk -F'\t' '$3 ~ /^(failure|timed_out|startup_failure)$/ {e = 1} END {exit !e}'; then
-      echec "CI de ${head_sha:0:12} : $resume"
-    elif printf '%s\n' "$runs" | awk -F'\t' '$2 != "completed" || $3 != "success" {e = 1} END {exit !e}'; then
+    if printf '%s\n' "$runs" | awk -F'\t' '$2 != "completed" || $3 != "success" {e = 1} END {exit !e}'; then
       incomplet "CI de ${head_sha:0:12} non verte : $resume"
     else
       ok "CI de ${head_sha:0:12} : $resume"
     fi
     # Contrôles requis par les règles de la base : chacun présent et vert sur ce SHA.
     if ! regles="$(gh api "repos/$depot_gh/rules/branches/$base" 2>/dev/null)" \
-       || ! requis="$(printf '%s' "$regles" | jq -r '[.[] | select(.type == "required_status_checks") | .parameters.required_status_checks[].context] | unique | .[]' 2>/dev/null)"; then
+       || ! requis="$(printf '%s' "$regles" | jq -r '[.[] | select(.type == "required_status_checks") | .parameters.required_status_checks[] | "\(.context)\t\(.integration_id // "-")"] | unique | .[]' 2>/dev/null)"; then
       incomplet "contrôles requis de $base illisibles (gh api rules) : non vérifiés"
     elif [ -z "$requis" ]; then
-      avis "aucun contrôle requis déclaré par les règles de $base (protection de branche classique non lue)"
+      incomplet "aucun contrôle requis lisible pour $base (règles vides ; protection de branche classique non lue) : rien n'est prouvé"
     else
-      manquants="$(printf '%s\n' "$requis" | while IFS= read -r c; do
-        printf '%s\n' "$runs" | awk -F'\t' -v c="$c" '$1 == c && $2 == "completed" && $3 == "success" {t = 1} END {exit !t}' || printf '%s ' "$c"
+      # Un contrôle requis lié à une application (integration_id) ne compte que s'il vient de cette application.
+      manquants="$(printf '%s\n' "$requis" | while IFS=$'\t' read -r c app; do
+        printf '%s\n' "$runs" | awk -F'\t' -v c="$c" -v app="$app" \
+          '$1 == c && $2 == "completed" && $3 == "success" && (app == "-" || $4 == app) {t = 1} END {exit !t}' || printf '%s ' "$c"
       done)"
-      if [ -z "$manquants" ]; then ok "contrôles requis présents et verts : $(printf '%s' "$requis" | tr '\n' ' ')"
+      if [ -z "$manquants" ]; then ok "contrôles requis présents et verts : $(printf '%s\n' "$requis" | cut -f1 | tr '\n' ' ')"
       else incomplet "contrôles requis absents ou non verts sur ${head_sha:0:12} : $manquants"; fi
     fi
   fi

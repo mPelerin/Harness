@@ -54,8 +54,11 @@ Les skills ne sont pas copiés : `installer.sh` pose un lien par skill vers le c
    a des commits locaux : ne pas forcer.
 3. Si le clone a des commits ou des modifications locales à garder : cloner le moteur dans un nouveau dossier,
    relancer `scripts/installer.sh` de ce nouveau clone (il remplace les liens et met l'ancien de côté), puis
-   repointer les réglages qui citent un chemin (crochet Paseo : `paseo-installer-crochet.sh --essai`, puis
-   sans `--essai`). L'ancien clone reste intact pour revenir en arrière.
+   repointer les réglages qui citent un chemin : le crochet Paseo (`paseo-installer-crochet.sh --essai`, puis
+   sans `--essai`) et, si Hermès lit les skills du moteur, son réglage `skills.external_dirs`, qui doit viser
+   le dossier `skills/` du nouveau clone (réglage de l'instance, à changer par l'utilisateur). Vérifier ensuite
+   que la liste des skills d'Hermès montre chaque skill une seule fois. L'ancien clone reste intact pour
+   revenir en arrière.
 
 ## Sources
 

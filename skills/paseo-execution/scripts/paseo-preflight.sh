@@ -18,8 +18,11 @@
 # Contrôles : contexte, concurrence (avant tout Git), dépôt et base, base égale à origin (sinon pas prêt),
 # commande de vérification trouvée (python3 et non python), périmètres disjoints, démon et modèles Paseo.
 #
+# Tout code retour Git non nul ou toute sortie incohérente est un ECHEC, sans changement Git.
+#
 # Codes de sortie : 0 tout est bon, 1 au moins un ECHEC, 2 usage ou paramètre invalide,
-# 3 orchestration interdite dans ce contexte.
+# 3 orchestration interdite dans ce contexte, 4 INCOMPLET (--sans-reseau : base distante non contrôlée,
+# donc jamais "prêt").
 
 set -uo pipefail
 DIR_SCRIPT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -27,7 +30,7 @@ DIR_SCRIPT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "$DIR_SCRIPT/paseo-lib.sh"
 refuser_root
 
-explicite=0; depot=""; base="preprod"; avancer=0; reseau=1; verif=""; dossier_verif=""; paseo=0
+incomplet=0; explicite=0; depot=""; base="preprod"; avancer=0; reseau=1; verif=""; dossier_verif=""; paseo=0
 noms=(); listes=(); modeles=()
 
 while [ $# -gt 0 ]; do
@@ -56,6 +59,11 @@ done
 
 [ -n "$depot" ] || usage_et_sortie
 exiger_orchestration "$explicite"
+# Jamais deux orchestrations : contrôle des agents actifs hors de celle-ci, avant toute lecture Git du dépôt.
+if [ "${CONTEXTE_MODE:-}" = "autonome" ]; then verifier_pas_de_concurrence autonome; else verifier_pas_de_concurrence hermes; fi
+if [ "$NB_ECHECS" -gt 0 ]; then
+  printf 'RESULTAT %s ECHEC(S) (arrêt avant tout Git : rien n a été lu ni modifié)\n' "$NB_ECHECS"; exit 1
+fi
 valider_dossier "--depot" "$depot"
 valider_ref "--base" "$base"
 [ -z "$dossier_verif" ] || valider_chemin_relatif "$dossier_verif"
@@ -67,11 +75,6 @@ if ! racine="$(git -C "$depot" rev-parse --show-toplevel 2>/dev/null)"; then
   printf 'RESULTAT %s ECHEC(S)\n' "$NB_ECHECS"; exit 1
 fi
 ok "dépôt : $racine"
-# Jamais deux orchestrations : chaque mode contrôle les agents actifs de l'autre, avant tout Git.
-if [ "${CONTEXTE_MODE:-}" = "autonome" ]; then verifier_pas_de_concurrence hermes; else verifier_pas_de_concurrence autonome; fi
-if [ "$NB_ECHECS" -gt 0 ]; then
-  printf 'RESULTAT %s ECHEC(S) (arrêt avant tout contrôle Git : rien n a été lu ni modifié)\n' "$NB_ECHECS"; exit 1
-fi
 
 if git -C "$racine" rev-parse --verify --quiet "refs/heads/$base^{commit}" >/dev/null; then
   ok "base locale $base = $(git -C "$racine" rev-parse --short "refs/heads/$base")"
@@ -79,12 +82,17 @@ else
   echec "la branche $base n'existe pas en local"
 fi
 
-distant() { git -C "$racine" ls-remote --exit-code origin "refs/heads/$base" 2>/dev/null | awk 'NR == 1 {print $1}'; }
+# SHA distant de la base : code retour de git vérifié (pipefail), et une seule ligne de 40 hexadécimaux.
+distant() {
+  local sortie
+  sortie="$(git -C "$racine" ls-remote --exit-code origin "refs/heads/$base" 2>/dev/null)" || return 1
+  [[ "$sortie" =~ ^([0-9a-f]{40})[[:space:]]+refs/heads/[^[:space:]]+$ ]] || return 1
+  printf '%s\n' "${BASH_REMATCH[1]}"
+}
 
 if [ "$reseau" -eq 1 ]; then
   locale="$(git -C "$racine" rev-parse --verify --quiet "refs/heads/$base^{commit}" || true)"
-  distante="$(distant)"
-  if [ -z "$distante" ]; then
+  if ! distante="$(distant)"; then
     echec "origin/$base illisible par ls-remote (réseau, droits, remote ou branche absents) : état inconnu"
   elif [ -n "$locale" ] && [ "$distante" = "$locale" ]; then
     ok "$base local égal à origin/$base (${distante:0:12}, ls-remote, sans fetch)"
@@ -95,7 +103,9 @@ if [ "$reseau" -eq 1 ]; then
     else
       echec "$base local ${locale:0:12} différent de origin/$base ${distante:0:12} : en retard ou divergé, relancer avec --avancer"
     fi
-  elif [ "$(git -C "$racine" branch --show-current)" != "$base" ] || [ -n "$(git -C "$racine" status --porcelain)" ]; then
+  elif ! courante="$(git -C "$racine" branch --show-current)" || ! etat="$(git -C "$racine" status --porcelain)"; then
+    echec "état Git illisible (branch ou status en erreur) : rien n'est modifié"
+  elif [ "$courante" != "$base" ] || [ -n "$etat" ]; then
     echec "--avancer demande que $base soit la branche courante et l'arbre propre : rien n'est modifié"
   elif ! git -C "$racine" fetch --quiet origin "$base"; then
     echec "git fetch origin $base impossible"
@@ -108,16 +118,19 @@ if [ "$reseau" -eq 1 ]; then
   fi
   if [ "$avancer" -eq 1 ] && [ "$NB_ECHECS" -eq 0 ]; then
     final="$(git -C "$racine" rev-parse --verify --quiet "refs/heads/$base^{commit}" || true)"
-    if [ -n "$final" ] && [ "$final" = "$(distant)" ]; then ok "$base final égal à origin/$base (${final:0:12})"
+    if [ -n "$final" ] && distante="$(distant)" && [ "$final" = "$distante" ]; then ok "$base final égal à origin/$base (${final:0:12})"
     else echec "$base final ${final:0:12} différent de origin/$base après --avancer"; fi
   fi
-  defaut="$(git -C "$racine" ls-remote --symref origin HEAD 2>/dev/null | sed -n 's|^ref: refs/heads/\([^[:space:]]*\)[[:space:]]*HEAD$|\1|p')"
-  if [ -n "$defaut" ]; then
+  if ! symref="$(git -C "$racine" ls-remote --symref origin HEAD 2>/dev/null)"; then
+    echec "branche par défaut du dépôt distant illisible (ls-remote --symref)"
+  else
+    defaut="$(printf '%s\n' "$symref" | sed -n 's|^ref: refs/heads/\([^[:space:]]*\)[[:space:]]*HEAD$|\1|p')"
     if [ "$defaut" = "main" ]; then ok "branche par défaut du dépôt distant : main"
-    else echec "branche par défaut du dépôt distant : $defaut (attendu : main)"; fi
+    else echec "branche par défaut du dépôt distant : ${defaut:-inconnue} (attendu : main)"; fi
   fi
 else
-  avis "réseau ignoré (--sans-reseau) : base distante NON contrôlée, ne pas annoncer la base à jour"
+  incomplet=1
+  printf 'INCOMPLET réseau ignoré (--sans-reseau) : base distante NON contrôlée, la base n est pas déclarée prête\n'
 fi
 
 # --- Commande de vérification -------------------------------------------------
@@ -203,5 +216,6 @@ if [ "$paseo" -eq 1 ] || [ "${#modeles[@]}" -gt 0 ]; then
   fi
 fi
 
-printf 'RESULTAT %s ECHEC(S)\n' "$NB_ECHECS"
-[ "$NB_ECHECS" -eq 0 ]
+if [ "$NB_ECHECS" -gt 0 ]; then printf 'RESULTAT %s ECHEC(S)\n' "$NB_ECHECS"; exit 1; fi
+if [ "$incomplet" -eq 1 ]; then printf 'RESULTAT 0 ECHEC(S), INCOMPLET : base distante non contrôlée\n'; exit 4; fi
+printf 'RESULTAT 0 ECHEC(S)\n'
