@@ -118,5 +118,60 @@ class NouveauProjetActuelTest(unittest.TestCase):
         self.assertEqual(self.lancer("Nom Refusé").returncode, 2)
 
 
+# Doublures : le parcours Next.js se joue sans réseau ni Node.
+FAUX_OUTILS = {
+    "npx": '#!/bin/sh\ncase "$*" in *create-next-app*) mkdir code && echo "{}" > code/package.json && : > code/.gitignore ;; esac\n',
+    "npm": "#!/bin/sh\nexit 0\n",
+    "node": "#!/bin/sh\nexit 0\n",
+}
+
+
+def poser_faux_outils(dossier):
+    dossier.mkdir()
+    for nom, contenu in FAUX_OUTILS.items():
+        (dossier / nom).write_text(contenu, encoding="utf-8")
+        (dossier / nom).chmod(0o755)
+
+
+class VaultAvecOutils(unittest.TestCase):
+    """Un vault jetable, Git sans réglage du poste, et les doublures en tête du PATH."""
+
+    def setUp(self):
+        temporaire = TemporaryDirectory()
+        self.addCleanup(temporaire.cleanup)
+        racine = Path(temporaire.name).resolve()
+        self.vault = racine / "vault"
+        (self.vault / "_Méthode").mkdir(parents=True)
+        poser_faux_outils(racine / "outils")
+        self.conf = racine / "harness.conf"
+        auteur = {f"GIT_{qui}_{quoi}": "essai@example.com" if quoi == "EMAIL" else "Essai"
+                  for qui in ("AUTHOR", "COMMITTER") for quoi in ("NAME", "EMAIL")}
+        self.env = environnement(racine, HARNESS_CONF=str(self.conf), **auteur)
+        self.env["PATH"] = f"{racine / 'outils'}:{self.env['PATH']}"
+
+    def nouveau_projet(self, *arguments, code=0):
+        r = subprocess.run(["bash", str(RACINE / "scripts/nouveau-projet.sh"), *arguments],
+                           cwd=self.vault, env=self.env, capture_output=True, text=True)
+        self.assertEqual(r.returncode, code, r.stdout + r.stderr)
+        return r.stdout + r.stderr
+
+
+@unittest.skipIf(os.geteuid() == 0, "les scripts du moteur refusent root")
+class ParcoursNextTest(VaultAvecOutils):
+    def test_projet_nextjs_complet(self):
+        self.conf.write_text("PROFIL_TECHNO_DEFAUT=nextjs\n", encoding="utf-8")  # ignoré avant les profils
+        self.assertIn("OK : projet créé", self.nouveau_projet("essai"))
+        projet = self.vault / "essai"
+        agents = (projet / "AGENTS.md").read_text(encoding="utf-8")
+        for attendu in ("npm ci ", "npm run dev ", "npm run verifier ", "Next.js DevTools"):
+            self.assertIn(attendu, agents)
+        self.assertNotIn("\n<commande", agents)
+        self.assertIn("next-devtools", (projet / ".mcp.json").read_text(encoding="utf-8"))
+        for fichier in ("essai.md", "lefthook.yml", "opencode.json", ".github/workflows/ci.yml",
+                        "code/vitest.config.ts", "code/README.md", ".git/HEAD"):
+            self.assertTrue((projet / fichier).is_file(), fichier)
+        self.assertFalse((projet / "README.md").exists())
+
+
 if __name__ == "__main__":
     unittest.main()
