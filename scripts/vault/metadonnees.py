@@ -454,3 +454,50 @@ def qualifier(autorite, projet, valeurs, role, empreinte=None):
         if ajouts:
             note.ecrire(ecrire_entete(note.texte, ajouts))
         return {"ecrit": bool(ajouts)}
+
+
+def _autre_porteur(coffre, fil, sauf):
+    """Première autre note du coffre qui porte déjà ce fil. Aucun registre : les notes sont relues."""
+    def illisible(erreur):
+        raise Refus(f"coffre illisible, collision invérifiable : {erreur.filename}")
+
+    for dossier, sous_dossiers, fichiers in os.walk(coffre, onerror=illisible):
+        sous_dossiers[:] = [d for d in sous_dossiers if not d.startswith(".") and d != "node_modules"]
+        for chemin in (Path(dossier, f) for f in sorted(fichiers) if f.lower().endswith(".md")):
+            if chemin == sauf or chemin.is_symlink() or not chemin.is_file():
+                continue
+            octets = chemin.read_bytes()
+            if b"harness_fils" not in octets:
+                continue
+            try:
+                fils = lire_entete(octets.decode("utf-8")).get("harness_fils") or []
+            except (Refus, ValueError) as erreur:
+                raise Refus(f"collision invérifiable, en-tête illisible dans {chemin} : {erreur}") from erreur
+            if fil in (fils if isinstance(fils, list) else [fils]):
+                return chemin
+    return None
+
+
+def lier(autorite, projet, fil, harness_id, racine, role, empreinte=None):
+    """Rattache un fil (identifiant opaque) au projet, après vérification de l'identité et de la racine."""
+    if not _texte_sur(fil):
+        raise Refus(f"identifiant de fil invalide : {fil!r}")
+    with _modification(autorite, projet, role, "association", empreinte) as note:
+        _controler_identite(note)
+        if harness_id != note.fiche["harness_id"]:
+            raise Refus("le fil annonce un harness_id qui n'est pas celui du projet")
+        reelle = note.droits["coffre"] / projet
+        if not os.path.isabs(racine) or Path(os.path.realpath(racine)) != reelle:
+            raise Refus(f"la racine du fil n'est pas la racine liée du projet : {racine}")
+        if note.entete.get("harness_racine") != projet:
+            raise Refus("harness_racine de la note ne correspond pas à la racine liée")
+        autre = _autre_porteur(note.droits["coffre"], fil, reelle / note.nom)
+        if autre:
+            raise Refus(f"collision de rattachement : ce fil est déjà lié dans {autre}")
+        fils = note.entete.get("harness_fils") or []
+        if not isinstance(fils, list):
+            raise Refus("harness_fils doit être une liste")
+        if fil in fils:
+            return {"ecrit": False}
+        note.ecrire(ecrire_entete(note.texte, {"harness_fils": [*fils, fil]}))
+        return {"ecrit": True}

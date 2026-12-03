@@ -361,5 +361,69 @@ class ConflitsEtRepriseTest(NoteJetable):
         self.assertTrue(autre.exists())
 
 
+class AssociationTest(NoteJetable):
+    def setUp(self):
+        super().setUp()
+        self.ident = self.init()["harness_id"]
+        (self.coffre / "Beta" / "Beta.md").write_text("# Beta\n", encoding="utf-8")
+        self.ident_beta = m.initialiser(self.autorite, "Beta", "initialisation")["harness_id"]
+
+    def lier(self, fil="fil-1", projet="Alpha", ident=None, racine=None, role="association"):
+        return m.lier(self.autorite, projet, fil, ident or (self.ident if projet == "Alpha" else self.ident_beta),
+                      racine or str(self.coffre / projet), role)
+
+    def test_lien_consigne_dans_la_note_une_seule_fois(self):
+        self.assertTrue(self.lier()["ecrit"])
+        octets = self.note.read_bytes()
+        self.assertFalse(self.lier()["ecrit"])
+        self.assertEqual(self.note.read_bytes(), octets)
+        self.assertTrue(self.lier("paseo:agent 2")["ecrit"])
+        self.assertEqual(m.lire(self.autorite, "Alpha")["metadonnees"]["harness_fils"], ["fil-1", "paseo:agent 2"])
+        self.assertEqual(os.listdir(self.autorite), ["autorisations.json"])
+
+    def test_collision_de_rattachement(self):
+        self.lier()
+        self.refuse_sans_rien_changer(lambda: self.lier(projet="Beta"))
+        self.assertNotIn("harness_fils", (self.coffre / "Beta" / "Beta.md").read_text(encoding="utf-8"))
+
+    def test_collision_avec_une_note_hors_autorite_reecrite_par_obsidian(self):
+        autre = self.coffre / "Archives" / "Vieux.md"
+        autre.parent.mkdir()
+        autre.write_text("---\nharness_fils:\n  - fil-1\n---\n", encoding="utf-8")
+        self.refuse_sans_rien_changer(self.lier)
+        autre.write_text("---\nharness_fils: fil-1\n---\n", encoding="utf-8")
+        self.refuse_sans_rien_changer(self.lier)
+        autre.write_text("---\nharness_fils: [fil-1\n---\n", encoding="utf-8")
+        self.refuse_sans_rien_changer(lambda: self.lier("fil-9"))
+        autre.write_text("Une note qui parle de harness_fils.\n", encoding="utf-8")
+        self.assertTrue(self.lier()["ecrit"])
+
+    def test_verifications(self):
+        self.refuse_sans_rien_changer(lambda: self.lier(ident=self.ident_beta))
+        self.refuse_sans_rien_changer(lambda: self.lier(racine=str(self.coffre / "Beta")))
+        self.refuse_sans_rien_changer(lambda: self.lier(racine="Alpha"))
+        self.refuse_sans_rien_changer(lambda: self.lier(role="qualification"))
+        self.refuse_sans_rien_changer(lambda: self.lier(role="initialisation"))
+        for fil in ("", " x", "a\nb", None):
+            self.refuse_sans_rien_changer(lambda: m.lier(
+                self.autorite, "Alpha", fil, self.ident, str(self.coffre / "Alpha"), "association"))
+        with self.assertRaises(m.Refus):
+            self.lier(projet="Gamma", ident=self.ident)
+        texte = self.note.read_text(encoding="utf-8")
+        self.note.write_text(texte.replace('harness_racine: "Alpha"', 'harness_racine: "Beta"'), encoding="utf-8")
+        self.refuse_sans_rien_changer(self.lier)
+        self.note.unlink()
+        with self.assertRaises(m.Refus):
+            self.lier()
+        self.assertFalse(self.note.exists())
+
+    def test_reprise_sans_doublon(self):
+        ConflitsEtRepriseTest.interrompre(self, self.lier, "replace")
+        self.assertTrue(self.lier()["ecrit"])
+        self.assertFalse(self.lier()["ecrit"])
+        self.assertEqual(self.note.read_text(encoding="utf-8").count("fil-1"), 1)
+        self.assertEqual(os.listdir(self.note.parent), ["Alpha.md"])
+
+
 if __name__ == "__main__":
     unittest.main()
