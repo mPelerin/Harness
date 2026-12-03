@@ -68,8 +68,8 @@ class GardeTest(CoffreJetable):
 
     def test_noms_unicode_trompeurs(self):
         (self.coffre / "Alpha" / "Alpha.md").write_text("x", encoding="utf-8")
-        for relatif in ("．．/x.md", "a／b.md", "a∕b.md", "‥/x.md", "no​te.md", "‮gpj.md",
-                        "Alphа.md", "Été.md", "note.md ", "alpha.md", "a\x00.md", "a\nb.md"):
+        for relatif in ("\uff0e\uff0e/x.md", "a\uff0fb.md", "a\u2215b.md", "\u2025/x.md", "no\u200bte.md", "\u202egpj.md",
+                        "Alph\u0430.md", "E\u0301te\u0301.md", "note.md ", "alpha.md", "a\x00.md", "a\nb.md"):
             self.refuse(relatif)
 
     def test_racine_remplacee_par_un_lien(self):
@@ -138,9 +138,9 @@ class FrontmatterTest(unittest.TestCase):
                                                  'harness_risques: ["x"]\n'))
 
     def test_fins_de_ligne_bom_et_note_sans_entete(self):
-        crlf = "﻿---\r\nautre: 1\r\n---\r\ncorps\r\n"
+        crlf = "\ufeff---\r\nautre: 1\r\n---\r\ncorps\r\n"
         self.assertEqual(m.ecrire_entete(crlf, {"harness_niveau": "light"}),
-                         "﻿---\r\nautre: 1\r\nharness_niveau: light\r\n---\r\ncorps\r\n")
+                         "\ufeff---\r\nautre: 1\r\nharness_niveau: light\r\n---\r\ncorps\r\n")
         self.assertEqual(m.ecrire_entete("# Titre\n", {"harness_niveau": "light"}),
                          "---\nharness_niveau: light\n---\n# Titre\n")
 

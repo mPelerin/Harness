@@ -13,7 +13,7 @@ CLES_ROLE = {
     "qualification": ("harness_niveau", "harness_risques", "harness_techno", "harness_mobile", "harness_incubation"),
     "association": ("harness_fils",),
 }
-BARRES_TROMPEUSES = set("⁄∕⧸")
+BARRES_TROMPEUSES = set("\u2044\u2215\u29f8")
 ALPHABETS = {"LATIN", "CYRILLIC", "GREEK", "ARMENIAN", "CHEROKEE", "FULLWIDTH", "MATHEMATICAL"}
 TEMPORAIRE = ".{}.harness-tmp-"
 # suite du nom de la note : note.conflict..., note.sync-conflict-..., note (Conflicted copy ...)
@@ -39,7 +39,7 @@ CLE_AMBIGUE = re.compile(r"""["']harness_|harness_\w*[ \t]+:|harness_\w*:(?=\S)"
 def _decouper(texte):
     """(lignes, rang du --- fermant), ou rang None si la note n'a pas d'en-tête."""
     lignes = texte.split("\n")
-    if lignes[0].removeprefix("﻿").rstrip() != "---":
+    if lignes[0].removeprefix("\ufeff").rstrip() != "---":
         return lignes, None
     for rang in range(1, len(lignes)):
         if lignes[rang].rstrip() == "---":
@@ -141,7 +141,7 @@ def ecrire_entete(texte, valeurs):
     """Remplace ou ajoute les clés données ; tout le reste de la note est rendu à l'identique."""
     lignes, fin = _decouper(texte)
     if fin is None:
-        marque = "﻿" if texte.startswith("﻿") else ""
+        marque = "\ufeff" if texte.startswith("\ufeff") else ""
         saut = "\r\n" if "\r\n" in texte else "\n"
         entete = ["---", *(_rendre(c, v) for c, v in valeurs.items()), "---", ""]
         return marque + saut.join(entete) + texte.removeprefix(marque)
