@@ -67,7 +67,10 @@ Les notes de ticket s'écrivent dans le vault : c'est ce qui prévient Hermès.
    gh issue create --title "<titre>" --label enhancement --body-file "$F"
    ```
    Le numéro est le dernier nombre de l'adresse rendue. Jamais un numéro déduit : les
-   demandes de fusion prennent la même suite. Puis ajouter au corps la ligne
+   demandes de fusion prennent la même suite. Utiliser le numéro GitHub pour `T<n>`
+   dans le nom de la note et ses liens. Si le plan a déjà un code, le garder comme
+   repère dans le titre ou le corps, sans remplacer le numéro GitHub ni créer de propriété.
+   Puis ajouter au corps la ligne
    `Note : <Nom>/05 Tickets/<Nom> - T<n> <titre>.md` et `gh issue edit <n> --body-file "$F"`.
    Copier `_Modèles/Notes/Ticket.md` en `05 Tickets/<Nom> - T<n> <titre court>.md`.
    Propriétés : `projet`, `type: ticket`, `statut: a-faire`, `agent: hermes` ou
@@ -75,10 +78,14 @@ Les notes de ticket s'écrivent dans le vault : c'est ce qui prévient Hermès.
    `haut: "[[<Nom> - 05 Tickets]]"`, `source` (la story, ou la spec qui l'a produit).
    Rédiger la note complète avec `execution: En attente`. Ajouter l’issue au GitHub Project lié
    (`gh project item-add <numéro-projet> --owner <compte> --url <issue>`).
+   Si un workflow Auto-add existant couvre cette issue, ne pas l’ajouter une seconde fois.
+   Vérifier son rattachement au Project attendu. Si les droits ne permettent pas de le
+   vérifier, le signaler, sans élargir les droits du jeton ni présumer le succès.
    Après relecture, seul un accord explicite sur le ticket ou le lot permet de passer à
    `execution: À exécuter`. L’utilisateur peut aussi changer cette valeur dans Obsidian.
    Une note ancienne sans cette propriété reste en attente.
    Preuve : par ticket, le lien de l'issue et le chemin de la note.
+   Plus de cinq tickets : voir `references/creation-en-lot.md`.
 
 6. **Relire** chaque ticket avec le mode C, étape 1.
 
@@ -106,6 +113,8 @@ Les notes de ticket s'écrivent dans le vault : c'est ce qui prévient Hermès.
 3. **Corriger.** `gh issue edit <n> --body-file "$F"`, la même correction dans la note,
    puis `gh issue comment <n> --body "Ticket corrigé : <en une phrase>."`.
    Preuve : l'issue et la note relues.
+4. **Corriger plusieurs tickets.** Suivre [la méthode de correction en lot](references/correction-en-lot.md)
+   et garder le point d’arrêt avant toute écriture.
 
 ## Point d'arrêt
 

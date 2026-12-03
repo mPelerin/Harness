@@ -4,6 +4,7 @@
   modele                 régénère _Modèles/, _Méthode/, l'accueil et les vues Bases
   nouveau NOM [--depot propriétaire/dépôt]   crée NOM/ depuis la structure (le code va dans NOM/code)
   completer NOM          ajoute à un projet existant les notes apparues dans la structure, sans rien écraser
+  completer NOM --mettre-a-jour-profils      ajoute aussi les métadonnées manquantes aux agent.md existants
   recap                  régénère le récap de chaque projet et le tableau de bord, depuis GitHub
   verifier [DOSSIER]     liens cassés, propriétés manquantes, noms en double, texte en double
 
@@ -76,6 +77,28 @@ def frontmatter(d: dict) -> str:
 
 # ---------- structure d'un projet ----------
 
+def indexer_profil_phase(texte, section, nom_du_projet=None):
+    proprietes = {
+        "type": "profil-phase",
+        "phase": section["phase"],
+        "agent": section["agent_phase"],
+        "resume": json.dumps(section["sujet"], ensure_ascii=False),
+    }
+    if nom_du_projet:
+        proprietes["projet"] = lien(nom_du_projet)
+    if not texte.startswith("---\n"):
+        return frontmatter(proprietes) + "\n" + texte
+
+    contenu = texte[4:]
+    fin = re.search(r"(?m)^---(?:\n|$)", contenu)
+    if fin is None:
+        return texte
+    entete = contenu[:fin.start()]
+    presentes = set(re.findall(r"(?m)^([a-z_]+):", entete))
+    ajouts = "".join(f"{cle}: {valeur}\n" for cle, valeur in proprietes.items() if cle not in presentes)
+    return "---\n" + entete + ajouts + contenu[fin.start():]
+
+
 def parcours(nom):
     """Ordre de lecture du projet : sommaire de section, puis ses notes, puis section suivante."""
     ordre = []
@@ -87,7 +110,9 @@ def parcours(nom):
     return ordre
 
 
-def generer_projet(racine: Path, nom: str, depot="", ecraser=False):
+def generer_projet(racine: Path, nom: str, depot="", ecraser=False, mettre_a_jour_profils=False):
+    racine_modele = VAULT / "_Modèles" / "Projet"
+    nom_du_projet = nom if racine != racine_modele else None
     ordre = parcours(nom)
     ecrits = 0
     for i, (s, titre, note) in enumerate(ordre):
@@ -98,10 +123,14 @@ def generer_projet(racine: Path, nom: str, depot="", ecraser=False):
         if note is None:
             if "profil_phase" in s:
                 profil = dossier / "agent.md"
-                if not profil.exists():
-                    modele = VAULT / "_Modèles" / "Projet" / s["dossier"] / "agent.md"
-                    texte_profil = modele.read_text(encoding="utf-8") if modele.is_file() else s["profil_phase"]
-                    ecrits += ecrire(profil, texte_profil, ecraser=False)
+                if not dossier.is_symlink() and not profil.is_symlink():
+                    if profil.is_file() and mettre_a_jour_profils:
+                        ancien = profil.read_text(encoding="utf-8")
+                        ecrits += ecrire(profil, indexer_profil_phase(ancien, s, nom_du_projet))
+                    elif not profil.exists():
+                        modele = racine_modele / s["dossier"] / "agent.md"
+                        source = modele.read_text(encoding="utf-8") if modele.is_file() else s["profil_phase"]
+                        ecrits += ecrire(profil, indexer_profil_phase(source, s, nom_du_projet), ecraser=False)
             fm = {"projet": lien(nom), "type": "sommaire", "statut": "valide", "agent": "",
                   "resume": f'"{s["sujet"]}"', "haut": lien(nom), "precedent": lien(prec), "suivant": lien(suiv)}
             corps = [f"# {s['dossier'][3:]}", "", s["sujet"], ""]
@@ -191,6 +220,12 @@ Le vault est le dossier `RACINE_PROJETS` de `harness.conf`. Le `.gitignore` règ
 exclusions de Git. Configurer séparément les exclusions de l'outil de synchronisation
 pour les bibliothèques, les builds, la base locale, `.git` et les fichiers de secrets.
 Vérifier ces exclusions avant d'activer la synchronisation sur chaque machine.
+Les `agent.md` de phase portent `type: profil-phase`, `phase`, `agent` et `resume`,
+ainsi que `projet` dans un classeur. Ils ne sont pas des livrables. Pour ajouter les
+métadonnées manquantes aux profils existants d’un projet, lancer explicitement
+`vault_projets.py completer NOM --mettre-a-jour-profils`. Sans cette option, les
+`agent.md` existants ne sont pas modifiés.
+
 La note `<Nom> - GitHub` est générée et jamais versionnée. Un agent travaille un
 ticket dans un worktree pour que le dossier synchronisé reste sur `preprod`.
 
@@ -209,7 +244,7 @@ Huit au plus, noms sans accent pour les requêtes et les agents :
 | Propriété | Sens | Valeurs |
 | --- | --- | --- |
 | `projet` | le projet, en lien | `"[[Mon-appli]]"` |
-| `type` | la nature de la note | projet, suivi, sommaire, discovery, cadrage, design, conception, ticket, qualite, decision, mise-en-ligne, journal, methode |
+| `type` | la nature de la note | projet, suivi, sommaire, discovery, cadrage, design, conception, ticket, qualite, decision, mise-en-ligne, journal, methode, profil-phase |
 | `statut` | où en est la note | a-faire, brouillon, valide, obsolete |
 | `agent` | qui écrit ce livrable | un profil Hermès, ou HUMAIN |
 | `resume` | une ligne, lue avant d'ouvrir la note | texte |
@@ -335,9 +370,13 @@ def cmd_modele(_):
 
 def cmd_completer(a):
     racine = VAULT / a.nom
+    if a.mettre_a_jour_profils and (Path(a.nom).name != a.nom or a.nom in ("", ".", "..")
+                                   or racine.is_symlink()):
+        sys.exit("Indiquer le nom d’un projet directement sous le vault, sans lien symbolique.")
     if not (racine / f"{a.nom}.md").exists():
         sys.exit(f"{racine} n'est pas un projet du vault.")
-    print(f"{a.nom} : {generer_projet(racine, a.nom)} fichier(s) ajouté(s) ou remis en ordre")
+    ecrits = generer_projet(racine, a.nom, mettre_a_jour_profils=a.mettre_a_jour_profils)
+    print(f"{a.nom} : {ecrits} fichier(s) ajouté(s) ou remis en ordre")
 
 
 def cmd_nouveau(a):
@@ -659,6 +698,8 @@ if __name__ == "__main__":
     sp.add_parser("modele").set_defaults(f=cmd_modele)
     n = sp.add_parser("nouveau"); n.add_argument("nom"); n.add_argument("--depot", default=""); n.set_defaults(f=cmd_nouveau)
     c = sp.add_parser("completer"); c.add_argument("nom"); c.set_defaults(f=cmd_completer)
+    c.add_argument("--mettre-a-jour-profils", action="store_true",
+                   help="ajouter les métadonnées manquantes aux agent.md existants de ce projet")
     sp.add_parser("recap").set_defaults(f=cmd_recap)
     v = sp.add_parser("verifier"); v.add_argument("dossier", nargs="?"); v.set_defaults(f=cmd_verifier)
     a = ap.parse_args()
