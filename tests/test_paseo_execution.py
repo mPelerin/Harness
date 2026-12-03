@@ -600,6 +600,13 @@ SCRIPT_BAS = (100, 99, ["bash", "x"])   # parent 99 absent : chaîne coupée
 
 
 class TestDisponibilite(unittest.TestCase):
+    """Contrôle l'installation du ProDesk : sans objet pour une copie du dépôt ailleurs que dans /opt/harness."""
+
+    @classmethod
+    def setUpClass(cls):
+        if RACINE.resolve() != Path("/opt/harness"):
+            raise unittest.SkipTest("moteur installé ailleurs que dans /opt/harness")
+
     def test_une_seule_source_de_verite(self):
         self.assertTrue((SKILL / "SKILL.md").is_file())
         copies = []
