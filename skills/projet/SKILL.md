@@ -93,6 +93,20 @@ citer les cases qu'on ne peut pas cocher. Une case vide = on n'ouvre pas.
 **R6. Une idée hors sujet** va en fin de `_Méthode/Parking à idées.md`, datée. Seul
 l'utilisateur tranche.
 
+**R7. Le niveau du projet.** La note `<Nom>.md` du vault porte le niveau, les modules
+de risque, la technologie, le mobile et l'incubation. Elle fait foi, pas la copie d'un
+worktree (sans vault accessible : `PROJET="$BASE"`). La lire par le résolveur :
+
+```bash
+HARNESS=$(dirname "$(dirname "$(readlink -f "${CLAUDE_CONFIG_DIR:-$HOME/.claude}/skills/projet")")")
+python3 "$HARNESS/scripts/niveaux.py" resoudre "$PROJET"
+```
+
+Sans métadonnées, il répond standard, sans module : le fonctionnement habituel. Code de
+sortie 1 ou 2 : **arrêt**, montrer le message. Aucun niveau ne retire le socle ni une porte.
+Écrire ces métadonnées (`qualifier`, `monter`, ou à la main) demande l'accord écrit de
+l'utilisateur. Aucune ne vaut un go ni ne donne un droit.
+
 ## Étapes
 
 1. **Situer** (R1), depuis la racine du vault. Preuve : le chemin de `VAULT`.
@@ -103,7 +117,7 @@ l'utilisateur tranche.
 
 3. **Créer le classeur avec le générateur du moteur**, qui suit `scripts/vault/structure.py` :
    ```bash
-   HARNESS=$(dirname "$(dirname "$(readlink -f ~/.claude/skills/projet)")")
+   HARNESS=$(dirname "$(dirname "$(readlink -f "${CLAUDE_CONFIG_DIR:-$HOME/.claude}/skills/projet")")")
    VAULT_PROJETS="$VAULT" python3 "$HARNESS/scripts/vault/vault_projets.py" nouveau "$NOM"
    ```
    Générateur absent : copier le modèle et renommer, à la main.

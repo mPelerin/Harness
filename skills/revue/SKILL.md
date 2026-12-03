@@ -22,6 +22,8 @@ La revue ne corrige rien : elle rend une liste. Feature corrige.
 
 Règles R1 à R3 du skill projet. Le diff se lit dans le worktree du ticket. La note du
 ticket porte "C'est fini quand". Les notes du projet donnent les règles à vérifier.
+Le niveau (R7 du skill projet) donne les angles, le choix du relecteur et les contrôles
+`[revue]` à passer en plus.
 
 ## Étapes
 
@@ -40,12 +42,15 @@ ticket porte "C'est fini quand". Les notes du projet donnent les règles à vér
    nouvelle bibliothèque) : un autre modèle relit, en lecture seule, si l'agent sait en
    lancer un. Impossible : le faire soi-même et écrire "Revue par le même modèle" dans
    le bilan. Feature le met en point d'attention à la porte 2.
-   Changement non sensible : la revue par le même modèle suffit.
+   Changement non sensible : la revue par le même modèle suffit, sauf si le niveau dit
+   "autre modèle : toujours". Il suit alors la règle des changements sensibles.
    Preuve : qui a relu.
 
 3. **Passer les angles, un à la fois.** Une passe par angle.
-   Changement sans logique (texte, documentation, configuration) et non sensible : les
-   angles 1, 4 et 7, en une seule passe. Le dire dans le bilan.
+   Changement sensible : les 8 angles, à tous les niveaux. Autre changement avec logique :
+   les angles de la ligne "Revue" du résolveur (standard : les 8). Changement sans logique
+   (texte, documentation, configuration) et non sensible : ses angles "sans logique"
+   (standard : 1, 4 et 7), en une seule passe. Le dire dans le bilan.
    1. **Le ticket** : chaque condition de "C'est fini quand" est-elle traitée ? Le code
       fait-il plus que demandé ?
    2. **Les cas limites** : vide, zéro, très long, double clic, réseau coupé.
@@ -70,6 +75,7 @@ ticket porte "C'est fini quand". Les notes du projet donnent les règles à vér
    ```
    Revue : <qui a relu>, sur le commit <code>
    | Gravité | Fichier:ligne | Problème | Correction proposée |
+   Niveau : <niveau>, modules : <liste ou aucun>
    Angles passés : <n> sur 8 (<pourquoi, si moins de 8>)
    ```
 

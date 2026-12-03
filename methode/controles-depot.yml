@@ -1,3 +1,5 @@
+# Contrôle du socle (socle.toml) : il vaut pour tous les niveaux et ne dépend d'aucun
+# module de risque ni d'aucune technologie. La CI propre à la pile vient avec le ticket socle.
 name: Structure du dépôt
 on:
   push:

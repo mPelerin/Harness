@@ -40,6 +40,7 @@ d'acceptation`, par leur `resume` d'abord.
    - **Machine** : une commande ou un test la prouve. L'agent la lance maintenant.
    - **Écran** : il faut regarder ou cliquer. L'utilisateur la fait.
    - **En ligne** : seulement sur la version déployée. Elle attend la mise en ligne.
+   Ajouter les contrôles `[porte-2]` du niveau (R7 du skill projet), classés de même.
    Preuve : chaque condition avec sa classe.
 
 3. **Chercher les prérequis humains, avant tout le reste.**
