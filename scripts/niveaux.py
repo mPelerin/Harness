@@ -2,6 +2,10 @@
 """Niveau d'un projet : ce qu'il active, d'après sa note du vault.
 
   niveaux.py resoudre PROJET [--json]    affiche portes, revue, documents et contrôles ; ne modifie rien
+  niveaux.py qualifier PROJET [--niveau N] [--risque ID]... [--techno T] [--mobile M] [--incubation true|false] [--essai]
+        ajoute les métadonnées absentes ou vides ; ne remplace jamais une valeur choisie
+  niveaux.py monter PROJET NIVEAU [--essai]
+        monte de niveau et sort de l'incubation ; ne descend jamais
 
 PROJET : le dossier du projet (ou d'un worktree), ou directement sa note.
 Les données sont dans methode/ : socle.toml (invariant), niveaux.toml et risques.toml (modules).
@@ -13,11 +17,12 @@ import json
 from pathlib import Path
 import re
 import sys
+import tempfile
 import tomllib
 
 RACINE = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(RACINE / "scripts/vault"))
-from vault_projets import lire_fm  # noqa: E402
+from vault_projets import lire_conf, lire_fm  # noqa: E402
 
 CLES = ("harness_niveau", "harness_risques", "harness_techno", "harness_mobile", "harness_incubation")
 
@@ -199,6 +204,138 @@ def cmd_resoudre(a):
     return 1 if r["alertes"] else 0
 
 
+# ---------- qualification : seule partie qui écrit ----------
+
+def conf(cle):
+    return lire_conf(cle).strip().strip("\"'").strip()
+
+
+def defaut(cle):
+    """Valeur posée à la première qualification : harness.conf de l'instance, sinon un défaut sûr."""
+    if cle == "harness_niveau":
+        return conf("NIVEAU_DEFAUT") or "standard"
+    if cle == "harness_risques":
+        return [x for x in re.split(r"[\s,\[\]]+", conf("MODULES_RISQUE_DEFAUT")) if x]
+    if cle == "harness_techno":
+        return conf("PROFIL_TECHNO_DEFAUT")
+    return "a-qualifier" if cle == "harness_mobile" else False
+
+
+def controler(cle, v):
+    """Refuse une valeur avant qu'elle entre dans la note."""
+    if cle == "harness_niveau" and v not in donnees("niveaux.toml")["ordre"]:
+        raise Illisible(f"niveau inconnu : \"{v}\". Valeurs : {', '.join(donnees('niveaux.toml')['ordre'])}.")
+    if cle == "harness_mobile" and v not in donnees("niveaux.toml")["mobile"]:
+        raise Illisible(f"qualification mobile inconnue : \"{v}\". Valeurs : {', '.join(donnees('niveaux.toml')['mobile'])}.")
+    if cle == "harness_risques":
+        inconnus = [x for x in v if x not in donnees("risques.toml")]
+        if inconnus:
+            raise Illisible(f"module de risque inconnu : {', '.join(inconnus)}. Modules : {', '.join(donnees('risques.toml'))}.")
+    if cle == "harness_techno" and v and not re.fullmatch(r"[^\W_](?:[\w.+:-]{0,62}[\w+])?", v):
+        raise Illisible(f"technologie illisible : {v!r}. Un identifiant sans espace, par exemple python-api ou autre:rust.")
+
+
+def preparer(actuel, demandes):
+    """Ce qu'il faut ajouter. Une valeur déjà choisie n'est jamais remplacée : elle part en conflit."""
+    changements, conflits = {}, []
+    for cle in CLES:
+        demande = demandes.get(cle)
+        if demande is not None:
+            controler(cle, demande)
+        if cle not in actuel:
+            v = defaut(cle)
+            if cle == "harness_risques":
+                v = union(v, demande or [])
+            elif demande is not None:
+                v = demande
+            controler(cle, v)
+        elif demande is None:
+            continue
+        elif cle == "harness_risques":
+            v = union(actuel[cle] or [], demande)
+            if v == actuel[cle]:
+                continue
+        elif actuel[cle] == demande:
+            continue
+        elif actuel[cle] is None or (cle == "harness_mobile" and actuel[cle] == "a-qualifier"):
+            v = demande
+        else:
+            conflits.append(f"{cle} : {rendu(cle, actuel[cle])} conservé, {rendu(cle, demande)} demandé.")
+            continue
+        changements[cle] = v
+    return changements, conflits
+
+
+def rendu(cle, v):
+    if cle == "harness_risques":
+        return f"[{', '.join(v)}]"
+    if isinstance(v, bool):
+        return "true" if v else "false"
+    return json.dumps(v, ensure_ascii=False) if v and cle == "harness_techno" else v
+
+
+def ecrire_meta(note, changements, essai):
+    """Remplace ou ajoute les seules clés citées. Le reste de la note reste à l'octet près."""
+    if not changements:
+        print(f"déjà à jour : {note}")
+        return 0
+    if note.is_symlink():
+        raise Illisible(f"{note} est un lien : rien n'est écrit à travers un lien.")
+    original = note.read_bytes()
+    lignes = original.decode("utf-8").splitlines(keepends=True)
+    trouves, fin = blocs(lignes)
+    saut = "\r\n" if lignes[0].endswith("\r\n") else "\n"
+    nouvelles = {cle: f"{cle}: {rendu(cle, v)}".rstrip() + saut for cle, v in changements.items()}
+    lignes[fin:fin] = [nouvelles[cle] for cle in changements if cle not in trouves]
+    for cle in sorted((c for c in changements if c in trouves), key=lambda c: trouves[c][0], reverse=True):
+        debut, apres = trouves[cle][:2]
+        lignes[debut:apres] = [nouvelles[cle]]
+    print(f"{'[essai] écrirait dans' if essai else 'Écrit dans'} {note} :")
+    print("".join(f"  {ligne.rstrip()}\n" for ligne in nouvelles.values()), end="")
+    if essai:
+        return 0
+    with tempfile.NamedTemporaryFile(dir=note.parent, prefix=".harness-", delete=False) as f:
+        temporaire = Path(f.name)
+        f.write("".join(lignes).encode("utf-8"))
+    try:
+        temporaire.chmod(note.stat().st_mode & 0o777)
+        if note.read_bytes() != original:
+            raise Illisible(f"{note} a changé pendant l'écriture. Rien n'est écrit, relancez.")
+        temporaire.replace(note)
+    finally:
+        temporaire.unlink(missing_ok=True)
+    return 0
+
+
+def cmd_qualifier(a):
+    note = note_projet(a.projet)
+    demandes = {"harness_niveau": a.niveau, "harness_risques": a.risque, "harness_techno": a.techno or None,
+                "harness_mobile": a.mobile,
+                "harness_incubation": None if a.incubation is None else a.incubation == "true"}
+    changements, conflits = preparer(lire_meta(note), demandes)
+    if conflits:
+        print("\n".join(conflits))
+        print("Rien n'est écrit. Pour monter de niveau : niveaux.py monter. "
+              "Pour tout autre changement, modifiez vous-même la note.")
+        return 1
+    return ecrire_meta(note, changements, a.essai)
+
+
+def cmd_monter(a):
+    note = note_projet(a.projet)
+    meta = lire_meta(note)
+    ordre = donnees("niveaux.toml")["ordre"]
+    declare = meta.get("harness_niveau") or "standard"
+    incubation = meta.get("harness_incubation") or False
+    if ordre.index(a.niveau) < ordre.index(declare):
+        print(f"Refus : {note} est déclaré {declare}. La commande monter ne baisse jamais un niveau.")
+        return 1
+    changements = {} if a.niveau == declare else {"harness_niveau": a.niveau}
+    if incubation:
+        changements["harness_incubation"] = False
+    return ecrire_meta(note, changements, a.essai)
+
+
 def lancer(arguments=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sp = ap.add_subparsers(dest="cmd", required=True)
@@ -206,6 +343,20 @@ def lancer(arguments=None):
     r.add_argument("projet")
     r.add_argument("--json", action="store_true")
     r.set_defaults(f=cmd_resoudre)
+    q = sp.add_parser("qualifier")
+    q.add_argument("projet")
+    q.add_argument("--niveau")
+    q.add_argument("--risque", action="append", help="un module, option répétable")
+    q.add_argument("--techno")
+    q.add_argument("--mobile")
+    q.add_argument("--incubation", choices=("true", "false"))
+    q.add_argument("--essai", action="store_true")
+    q.set_defaults(f=cmd_qualifier)
+    m = sp.add_parser("monter")
+    m.add_argument("projet")
+    m.add_argument("niveau", choices=donnees("niveaux.toml")["ordre"])
+    m.add_argument("--essai", action="store_true")
+    m.set_defaults(f=cmd_monter)
     a = ap.parse_args(arguments)
     try:
         return a.f(a)

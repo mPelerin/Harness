@@ -214,5 +214,113 @@ class MobileEtIncubationTest(unittest.TestCase):
         self.assertEqual(origines, {"socle", "risque:paiement", "incubation"})
 
 
+class QualificationTest(ProjetJetable):
+    def texte(self):
+        return self.note.read_text(encoding="utf-8")
+
+    def ajoutees(self, avant):
+        """Les lignes ajoutées à la note. Toutes les lignes d'origine doivent rester, dans l'ordre."""
+        gardees, nouvelles = avant.splitlines(), []
+        for ligne in self.texte().splitlines():
+            if gardees and ligne == gardees[0]:
+                gardees.pop(0)
+            else:
+                nouvelles.append(ligne)
+        self.assertEqual(gardees, [])
+        return nouvelles
+
+    def test_deux_executions_la_seconde_ne_change_rien(self):
+        avant = self.texte()
+        self.outil("qualifier", self.projet)
+        self.assertEqual(self.ajoutees(avant), [
+            "harness_niveau: standard", "harness_risques: []", "harness_techno:",
+            "harness_mobile: a-qualifier", "harness_incubation: false"])
+        premier = arbre(self.projet)
+        self.conf.write_text("NIVEAU_DEFAUT=advanced\nPROFIL_TECHNO_DEFAUT=nextjs\n", encoding="utf-8")
+        self.assertIn("déjà à jour", self.outil("qualifier", self.projet))
+        self.assertEqual(arbre(self.projet), premier)
+
+    def test_les_defauts_de_l_instance_servent_a_la_premiere_qualification(self):
+        self.conf.write_text('NIVEAU_DEFAUT=light\nMODULES_RISQUE_DEFAUT="paiement, mobile"\n'
+                             "PROFIL_TECHNO_DEFAUT=python-api\n", encoding="utf-8")
+        self.outil("qualifier", self.projet, "--risque", "authentification")
+        r = self.resoudre()
+        self.assertEqual((r["niveau"], r["techno"], r["mobile"]), ("light", "python-api", "a-qualifier"))
+        self.assertEqual(r["risques"], ["paiement", "mobile", "authentification"])
+
+    def test_defaut_ou_demande_invalide_n_ecrit_rien(self):
+        avant = arbre(self.projet)
+        self.conf.write_text("NIVEAU_DEFAUT=moyen\n", encoding="utf-8")
+        self.assertIn("moyen", self.outil("qualifier", self.projet, code=2))
+        self.conf.unlink()
+        for options in (["--risque", "paiment"], ["--techno", "next\nprod: x"], ["--mobile", "oui"]):
+            self.outil("qualifier", self.projet, *options, code=2)
+        self.assertEqual(arbre(self.projet), avant)
+
+    def test_conserve_les_cles_inconnues_et_l_identite(self):
+        self.metadonnees("harness_id: 11111111-2222-4333-8444-555555555555\nharness_racine: x/y\n"
+                         "perso:\n  - a\n")
+        avant = self.texte()
+        self.outil("qualifier", self.projet, "--niveau", "advanced", "--techno", "autre:rust")
+        self.assertEqual(len(self.ajoutees(avant)), 5)
+        self.assertEqual(self.resoudre()["techno"], "autre:rust")
+
+    def test_n_ecrase_jamais_une_valeur_choisie(self):
+        self.outil("qualifier", self.projet, "--niveau", "advanced", "--techno", "nextjs", "--mobile", "pwa")
+        avant = arbre(self.projet)
+        for options in (["--niveau", "light"], ["--techno", "python-api"], ["--mobile", "aucun"],
+                        ["--incubation", "true"]):
+            self.assertIn("conservé", self.outil("qualifier", self.projet, *options, code=1))
+        self.assertEqual(arbre(self.projet), avant)
+
+    def test_complete_ce_qui_etait_vide_et_ajoute_un_module(self):
+        self.metadonnees("harness_risques:\n- paiement\nharness_techno: ''\nharness_mobile: a-qualifier\n")
+        self.outil("qualifier", self.projet, "--techno", "nextjs", "--mobile", "responsive", "--risque", "mobile")
+        r = self.resoudre()
+        self.assertEqual((r["risques"], r["techno"], r["mobile"]), (["paiement", "mobile"], "nextjs", "responsive"))
+        self.assertIn("déjà à jour", self.outil("qualifier", self.projet, "--risque", "paiement"))
+
+    def test_essai_n_ecrit_rien(self):
+        avant = arbre(self.projet)
+        self.assertIn("essai", self.outil("qualifier", self.projet, "--essai"))
+        self.assertEqual(arbre(self.projet), avant)
+
+    def test_monter_est_explicite_et_ne_descend_jamais(self):
+        self.assertIn("déjà à jour", self.outil("monter", self.projet, "standard"))
+        self.outil("qualifier", self.projet, "--niveau", "standard", "--incubation", "true")
+        self.assertEqual(self.resoudre()["niveau_applique"], "light")
+        self.outil("monter", self.projet, "light", code=1)
+        self.outil("monter", self.projet, "standard")
+        r = self.resoudre()
+        self.assertEqual((r["niveau_applique"], r["incubation"]), ("standard", False))
+        self.outil("monter", self.projet, "advanced")
+        avant = arbre(self.projet)
+        self.assertIn("déjà à jour", self.outil("monter", self.projet, "advanced"))
+        self.outil("monter", self.projet, "standard", code=1)
+        self.assertEqual(arbre(self.projet), avant)
+
+    def test_fins_de_ligne_windows_gardees(self):
+        self.note.write_bytes(self.note.read_bytes().replace(b"\n", b"\r\n"))
+        self.outil("qualifier", self.projet)
+        octets = self.note.read_bytes()
+        self.assertEqual(octets.count(b"\n"), octets.count(b"\r\n"))
+        self.assertIn("déjà à jour", self.outil("qualifier", self.projet))
+
+    def test_une_note_liee_ailleurs_n_est_pas_ecrite(self):
+        ailleurs = self.vault / "ailleurs.md"
+        self.note.rename(ailleurs)
+        self.note.symlink_to(ailleurs)
+        avant = ailleurs.read_bytes()
+        self.outil("qualifier", self.projet, code=2)
+        self.assertEqual(ailleurs.read_bytes(), avant)
+
+    def test_le_verificateur_du_vault_accepte_la_note_qualifiee(self):
+        self.outil("qualifier", self.projet, "--risque", "paiement")
+        r = subprocess.run([sys.executable, str(RACINE / "scripts/vault/vault_projets.py"),
+                            "verifier", str(self.projet)], env=self.env, capture_output=True, text=True)
+        # Classeur jetable sans "modele" : seules les propriétés de la note nous intéressent.
+        self.assertIn("propriétés manquantes : 0", r.stdout)
+
+
 if __name__ == "__main__":
     unittest.main()
