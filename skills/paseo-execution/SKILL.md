@@ -22,7 +22,7 @@ pas un profil par rôle.
 ## Réutilisé, rien de recréé
 `feature`, `livrer`, `revue`, `verifier` (méthode et portes), `pilotage-agents-paseo` (commandes),
 `docs/modeles.md` (niveaux de modèles), `methode/portes.md`, `pre-vol.sh` (prérequis du ticket).
-Neuf ici : 5 scripts, 3 briefs, 1 matrice. Tout s'exécute sous baptiste :
+Neuf ici : 7 scripts, 3 briefs, 1 matrice. Tout s'exécute sous baptiste :
 `sudo -n -u baptiste -H bash <chemin>/scripts/<script>.sh ...` (les scripts refusent root).
 
 ## Deux modes, jamais ensemble
@@ -41,8 +41,12 @@ Disponible ne veut pas dire activé. `scripts/paseo-contexte.sh` donne le mode, 
 - Orchestré : chaque agent porte `--label harness-orchestre=hermes` (autonome : `harness-orchestre=autonome`). En mode
   autonome, le préflight refuse s'il reste un agent ouvert avec le label hermes : jamais deux orchestrations en même temps.
 - Les deux modes suivent les mêmes règles : Harness, Ponytail, portes humaines. Seul l'orchestrateur choisit les modèles.
-- Crochet Claude Code (`paseo-contexte.sh --hook-claude`) : bloque `paseo run|send|schedule...` dans un agent
-  délégué. Il n'est pas installé par ce skill : c'est un réglage de `~/.claude/settings.json`, à valider.
+- Crochet Claude Code (`paseo-contexte.sh --hook-claude`) : bloque `paseo run|send|schedule...` et les outils MCP
+  `mcp__paseo__create_agent|send_agent_prompt|create_schedule|create_heartbeat|create_workspace` en contexte délégué
+  ou indéterminé ; la consultation (`ls`, `logs`, `inspect`, `list_agents`...) et le mode autonome passent. C'est un
+  réglage de `~/.claude/settings.json`, à valider par l'utilisateur : `paseo-installer-crochet.sh --essai`, puis sans
+  `--essai` (sauvegarde, aucun doublon, `--retirer` pour l'enlever). Garde-fou contre l'erreur, pas une frontière de
+  sécurité : ni Codex, ni `send_terminal_keys`, ni `run_schedule_once` ne sont couverts.
 
 ## Étapes
 1. **Lire l'existant.** AGENTS.md du projet, ticket (`gh issue view N --json title,body`, sans `--json` l'erreur
