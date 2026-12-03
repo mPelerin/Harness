@@ -4,7 +4,7 @@
   niveaux.py resoudre PROJET [--json]    affiche portes, revue, documents et contrôles ; ne modifie rien
 
 PROJET : le dossier du projet (ou d'un worktree), ou directement sa note.
-Les données sont dans methode/ : socle.toml (invariant) et niveaux.toml.
+Les données sont dans methode/ : socle.toml (invariant), niveaux.toml et risques.toml (modules).
 Les métadonnées sont décrites dans docs/metadonnees-projet.md.
 Codes de sortie : 0 conforme, 1 refus ou alerte, 2 note ou valeur illisible.
 """
@@ -120,8 +120,14 @@ def lire_meta(note):
 
 # ---------- résolution ----------
 
+def union(*listes):
+    """Réunion sans doublon, dans l'ordre d'apparition."""
+    return list(dict.fromkeys(x for liste in listes for x in liste))
+
+
 def resoudre(meta):
     niveaux = donnees("niveaux.toml")
+    modules = donnees("risques.toml")
     socle = donnees("socle.toml")
     declare = meta.get("harness_niveau") or "standard"
     incubation = meta.get("harness_incubation") or False
@@ -129,17 +135,29 @@ def resoudre(meta):
     niveau = niveaux["niveaux"][applique]
     controles = [{"ou": c["ou"], "texte": c["texte"], "origine": "socle"} for c in socle["controle"]]
     controles += [{**c, "origine": f"niveau:{applique}"} for c in niveau.get("controle", [])]
+    risques = union(meta.get("harness_risques") or [])
+    actifs = [modules[r] for r in risques if r in modules]
+    for nom in risques:
+        if nom in modules:
+            controles += [{**c, "origine": f"risque:{nom}"} for c in modules[nom]["controle"]]
+    alertes = [f"module de risque inconnu : \"{r}\". Ses contrôles ne sont pas appliqués. "
+               f"Modules connus : {', '.join(modules)}." for r in risques if r not in modules]
+    ajouts_angles = [m["revue_angles"] for m in actifs]
+    ajouts_documents = [m["documents"] for m in actifs]
+    documents = niveau["documents"]
     return {
         "niveau": declare, "niveau_renseigne": bool(meta.get("harness_niveau")),
         "niveau_applique": applique, "incubation": incubation,
-        "risques": meta.get("harness_risques") or [],
+        "risques": risques,
         "techno": meta.get("harness_techno") or "", "mobile": meta.get("harness_mobile") or "",
         "portes": socle["portes"],
-        "revue": {"angles": niveau["revue_angles"], "angles_sans_logique": niveau["revue_angles_sans_logique"],
+        "revue": {"angles": sorted(union(niveau["revue_angles"], *ajouts_angles)),
+                  "angles_sans_logique": sorted(union(niveau["revue_angles_sans_logique"], *ajouts_angles)),
                   "autre_modele": niveau["revue_autre_modele"]},
         "prevol_strict": niveau["prevol_strict"],
-        "documents": niveau["documents"], "documents_remplis": niveau["documents_remplis"],
-        "controles": controles, "alertes": [],
+        "documents": documents if documents == ["*"] else union(documents, *ajouts_documents),
+        "documents_remplis": union(niveau["documents_remplis"], *ajouts_documents),
+        "controles": controles, "alertes": alertes,
     }
 
 

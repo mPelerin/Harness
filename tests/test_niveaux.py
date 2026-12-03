@@ -18,6 +18,7 @@ PORTES = {"porte-1", "porte-2", "porte-3"}
 LIEUX = PORTES | {"cadrage", "verifier", "revue", "pre-vol"}
 sys.path.insert(0, str(RACINE / "scripts/vault"))
 from structure import SECTIONS  # noqa: E402
+sys.path.insert(0, str(RACINE / "scripts"))
 
 NOTES = {note[0] for section in SECTIONS for note in section["notes"]}
 
@@ -134,6 +135,52 @@ class NiveauxTest(ProjetJetable):
         self.assertIn("Niveau appliqué : standard (non renseigné)", sortie)
         self.assertIn("Modules de risque : aucun", sortie)
         self.assertIn("[porte-1]", sortie)
+
+
+MODULES = ["donnees-personnelles", "paiement", "authentification", "publication-publique", "mobile"]
+
+
+class ModulesTest(ProjetJetable):
+    def test_les_cinq_modules_demandes_sans_porte_nouvelle_ni_dependance(self):
+        modules = donnees("risques.toml")
+        self.assertLessEqual(set(MODULES), set(modules))
+        for nom, module in modules.items():
+            self.assertEqual(set(module), {"titre", "question", "revue_angles", "documents", "controle"}, nom)
+            self.assertLessEqual(set(module["documents"]), NOTES, nom)
+            self.assertLessEqual(set(module["revue_angles"]), set(range(1, 9)), nom)
+            for controle in module["controle"]:
+                self.assertIn(controle["ou"], LIEUX)
+
+    def test_toutes_les_combinaisons_ne_font_qu_additionner(self):
+        import itertools
+        import niveaux
+        ajouts = lambda r: {(c["origine"], c["texte"]) for c in r["controles"]}
+        base = niveaux.resoudre({"harness_niveau": "light"})
+        seuls = {m: niveaux.resoudre({"harness_niveau": "light", "harness_risques": [m]}) for m in MODULES}
+        for m, r in seuls.items():
+            self.assertEqual({origine for origine, _ in ajouts(r) - ajouts(base)}, {f"risque:{m}"})
+        for taille in range(len(MODULES) + 1):
+            for combo in itertools.permutations(MODULES, taille):
+                r = niveaux.resoudre({"harness_niveau": "light", "harness_risques": list(combo)})
+                self.assertEqual(ajouts(r), ajouts(base).union(*(ajouts(seuls[m]) for m in combo)))
+                self.assertEqual(set(r["revue"]["angles"]),
+                                 set(base["revue"]["angles"]).union(*(seuls[m]["revue"]["angles"] for m in combo)))
+                self.assertEqual(r["alertes"], [])
+
+    def test_un_module_ajoute_angles_et_documents_meme_en_light(self):
+        self.metadonnees("harness_niveau: light\nharness_risques:\n  - donnees-personnelles\n")
+        r = self.resoudre()
+        self.assertEqual(r["risques"], ["donnees-personnelles"])
+        self.assertIn(5, r["revue"]["angles"])
+        self.assertIn(5, r["revue"]["angles_sans_logique"])
+        self.assertIn("Juridique et données", r["documents"])
+        self.assertIn("Juridique et données", r["documents_remplis"])
+
+    def test_module_inconnu_signale_sans_perdre_les_autres(self):
+        self.metadonnees('harness_risques: [paiment, "paiement"]\n')
+        r = self.resoudre(code=1)
+        self.assertIn("paiment", r["alertes"][0])
+        self.assertIn("risque:paiement", {c["origine"] for c in r["controles"]})
 
 
 if __name__ == "__main__":
