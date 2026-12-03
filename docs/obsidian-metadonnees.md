@@ -1,0 +1,97 @@
+# Métadonnées de projet dans Obsidian
+
+Chaque projet porte ses informations dans le frontmatter (l'en-tête entre deux lignes `---`) de sa note `<racine>/<Nom>.md`. La note synchronisée fait foi. Il n'existe ni base ni fichier d'état à côté.
+
+Le code est dans `scripts/vault/metadonnees.py`. Il tourne sous Linux et macOS, sans bibliothèque à installer.
+
+## Contrat
+
+| Clé | Valeurs | Écrite par le rôle |
+| --- | --- | --- |
+| `harness_id` | UUID v4, créé une fois | initialisation |
+| `harness_racine` | chemin relatif au coffre, pour information | initialisation |
+| `harness_niveau` | `light`, `standard`, `advanced` | qualification |
+| `harness_risques` | liste d'identifiants de modules de risque | qualification |
+| `harness_techno` | texte libre ou vide | qualification |
+| `harness_mobile` | `aucun`, `responsive`, `pwa`, `natif`, `a-qualifier` | qualification |
+| `harness_incubation` | `true` ou `false` | qualification |
+| `harness_fils` | liste des fils rattachés au projet | association |
+
+Un fil est une conversation d'agent, repérée par un identifiant que le module ne cherche pas à interpréter.
+
+Les autres clés et le corps de la note restent tels quels.
+
+## Autorité
+
+Les droits sont écrits dans `<DOSSIER_AUTORITE>/autorisations.json`, un fichier propre à chaque installation. Le module refuse un dossier placé dans le coffre.
+
+```json
+{
+  "coffre": "/chemin/absolu/du/coffre",
+  "projets": {
+    "Mon-appli": {"roles": ["initialisation", "qualification", "association"]}
+  }
+}
+```
+
+La clé d'un projet est sa racine, relative au coffre. Vous écrivez les entrées et les rôles à la main. Le module n'y ajoute qu'une chose, le `harness_id`, à la première initialisation.
+
+Si la note porte un identifiant différent de celui de l'autorité, les opérations sont refusées. Un identifiant effacé est remis à l'identique par `initialiser`. Un identifiant que l'autorité ne connaît pas n'est jamais adopté. Pour une deuxième installation sur un coffre déjà initialisé, recopiez vous-même le `harness_id` dans son autorité.
+
+## Rôles
+
+`initialisation` crée la note si elle manque, ou ajoute `harness_id` et `harness_racine` absents.
+
+`qualification` écrit les cinq clés de qualification d'un projet déjà initialisé.
+
+`association` rattache un fil. C'est un troisième droit, parce qu'aucun des deux rôles précédents ne doit écrire `harness_fils`. Le module vérifie le `harness_id` annoncé, la racine du fil, la valeur de `harness_racine` et qu'aucune autre note du coffre ne porte déjà ce fil.
+
+La lecture demande seulement que le projet ait au moins un rôle dans l'autorité.
+
+## Utilisation
+
+```bash
+V="scripts/vault/vault_projets.py metadonnees --autorite /chemin/autorite"
+python3 $V initialiser Mon-appli --role initialisation
+python3 $V lire Mon-appli
+python3 $V qualifier Mon-appli --role qualification --valeurs '{"harness_niveau": "light"}' --empreinte EMPREINTE
+python3 $V lier Mon-appli --role association --fil ID_DU_FIL --id HARNESS_ID --racine /chemin/absolu/du/coffre/Mon-appli
+```
+
+`lire` rend une empreinte, un résumé du contenu de la note. Repassez-la avec `--empreinte` pour refuser l'écriture si la note a changé entre-temps. Le code de sortie vaut 0 si tout va bien, 2 pour un refus et 3 pour un conflit.
+
+Le coffre vient de l'autorité. Les réglages `VAULT_PROJETS` et `RACINE_PROJETS` ne sont pas utilisés par cette sous-commande.
+
+## Garde
+
+Le garde est la porte d'accès à la racine d'un projet. Il refuse les chemins absolus, `..`, les liens symboliques (même ceux qui restent à l'intérieur), les fichiers à liens durs, la racine remplacée par un lien, les caractères invisibles, les fausses barres obliques, le mélange d'alphabets dans un même nom et deux noms qui ne diffèrent que par la casse ou la forme Unicode.
+
+`harness_racine` ne donne aucun droit. La modifier ne change pas l'endroit où le module écrit.
+
+## Conflits et reprise
+
+La note est écrite dans un fichier temporaire puis remplacée d'un seul coup. Un fichier voisin comme `Mon-appli.conflict...`, `Mon-appli.sync-conflict-...` ou `Mon-appli (Conflicted copy ...)` bloque toute écriture. Comparez les deux versions, gardez la bonne, supprimez l'autre, puis relancez.
+
+Après une coupure, relancez la même commande. Le temporaire abandonné est retiré et le résultat est identique. Si la relance annonce un conflit à cause de `--empreinte`, l'écriture avait peut-être abouti. Vérifiez avec `lire`.
+
+## Limites connues
+
+Le rôle est déclaré par celui qui appelle. Pour limiter un agent, donnez-lui une autorité qui n'accorde que son rôle, dans un dossier qu'il ne peut pas modifier lui-même. Le rôle `initialisation` a besoin d'écrire dans ce dossier la première fois.
+
+Le garde protège ce qui passe par le module. Il ne remplace pas les droits du système sur le coffre.
+
+La synchronisation ne respecte pas le verrou du module. Un changement arrivé dans le très court instant entre la dernière relecture et le remplacement serait écrasé.
+
+Deux appareils hors ligne peuvent rattacher le même fil à deux projets. La collision n'apparaît qu'après la synchronisation, au prochain rattachement de ce fil.
+
+Le nommage des fichiers de conflit de LiveSync n'a pas été trouvé dans sa documentation. Les motifs reconnus sont ceux cités plus haut. Un conflit gardé seulement dans la base de LiveSync, sans fichier, reste invisible.
+
+La recherche de collision relit les notes `.md` du coffre, hors dossiers cachés et `node_modules`.
+
+Seules les formes simples de l'en-tête sont comprises pour les clés `harness_` (texte, vrai ou faux, liste). Toute autre forme est refusée. Un commentaire placé à l'intérieur d'une liste réécrite disparaît.
+
+Un nom de dossier avec une espace insécable, un emoji composé ou un mélange latin et grec est refusé.
+
+Le remplacement garde le mode, les droits étendus (ACL) et les attributs du fichier. Le propriétaire devient le compte qui écrit.
+
+La substitution d'une racine par un autre vrai dossier n'est repérée que par le `harness_id` de sa note.
