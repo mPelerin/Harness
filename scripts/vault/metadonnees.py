@@ -25,6 +25,133 @@ class Conflit(Refus):
     """La note a changé, ou un fichier de conflit de synchronisation l'accompagne."""
 
 
+# ---------- frontmatter ----------
+# shortcut: sous-ensemble de YAML (scalaires et listes simples) pour les seules clés harness_*, sans
+# dépendance ; toute autre forme est refusée. Passer à un analyseur YAML si le contrat gagne des objets.
+
+CLE = re.compile(r"(harness_\w+):(?=\s|$)")
+CLE_AMBIGUE = re.compile(r"""["']harness_|harness_\w*[ \t]+:|harness_\w*:(?=\S)""")
+
+
+def _decouper(texte):
+    """(lignes, rang du --- fermant), ou rang None si la note n'a pas d'en-tête."""
+    lignes = texte.split("\n")
+    if lignes[0].removeprefix("﻿").rstrip() != "---":
+        return lignes, None
+    for rang in range(1, len(lignes)):
+        if lignes[rang].rstrip() == "---":
+            return lignes, rang
+    raise Refus("en-tête ouvert mais jamais fermé")
+
+
+def _blocs(lignes, fin):
+    """{clé harness_* : (première ligne, ligne suivant sa valeur)}."""
+    utiles = [l for l in lignes[1:fin] if l.strip() and not l.lstrip().startswith("#")]
+    if utiles and utiles[0][0] in " \t{[?":
+        raise Refus("en-tête d'une forme non prise en charge")
+    blocs = {}
+    for rang in range(1, fin):
+        if CLE_AMBIGUE.match(lignes[rang]):
+            raise Refus(f"clé harness écrite d'une forme ambiguë : {lignes[rang].strip()!r}")
+        trouve = CLE.match(lignes[rang])
+        if not trouve:
+            continue
+        if trouve[1] in blocs:
+            raise Refus(f"clé en double : {trouve[1]}")
+        apres = rang + 1
+        for suivant in range(rang + 1, fin):
+            ligne = lignes[suivant].rstrip()
+            if not ligne or ligne.lstrip().startswith("#"):
+                continue
+            if not (ligne[0] in " \t" or ligne == "-" or ligne.startswith("- ")):
+                break
+            apres = suivant + 1
+        blocs[trouve[1]] = (rang, apres)
+    return blocs
+
+
+def _scalaire(texte):
+    if texte.startswith('"'):
+        valeur, fin = json.JSONDecoder().raw_decode(texte)
+        if texte[fin:].strip() and not texte[fin:].lstrip().startswith("#"):
+            raise Refus(f"valeur non prise en charge : {texte!r}")
+        return valeur
+    if texte.startswith("'"):
+        trouve = re.fullmatch(r"'((?:[^']|'')*)'\s*(?:#.*)?", texte)
+        if not trouve:
+            raise Refus(f"valeur non prise en charge : {texte!r}")
+        return trouve[1].replace("''", "'")
+    texte = re.split(r"(?:^|\s)#", texte)[0].rstrip()
+    if texte[:1] in tuple("[]{}|>&*!%@`,") or ": " in texte or texte.endswith(":"):
+        raise Refus(f"valeur non prise en charge : {texte!r}")
+    return texte
+
+
+def _valeur(lignes, debut, apres):
+    tete = lignes[debut].split(":", 1)[1].strip()
+    if tete.startswith("#"):
+        tete = ""
+    suite = [l.strip() for l in lignes[debut + 1:apres] if l.strip() and not l.strip().startswith("#")]
+    if suite:
+        if tete or any(not (l == "-" or l.startswith("- ")) for l in suite):
+            raise Refus(f"valeur sur plusieurs lignes non prise en charge : {lignes[debut].strip()!r}")
+        return [_scalaire(l[1:].strip()) for l in suite]
+    if tete.startswith("["):
+        try:
+            liste, fin = json.JSONDecoder().raw_decode(tete)
+            reste = tete[fin:].strip()
+        except ValueError:
+            trouve = re.fullmatch(r"\[(.*)\]\s*(?:#.*)?", tete)
+            if not trouve:
+                raise Refus(f"liste non prise en charge : {tete!r}")
+            liste = [_scalaire(x.strip()) for x in trouve[1].split(",") if x.strip()]
+            reste = ""
+        if (reste and not reste.startswith("#")) or any(not isinstance(x, str) for x in liste):
+            raise Refus(f"liste non prise en charge : {tete!r}")
+        return liste
+    if tete in ("true", "false"):
+        return tete == "true"
+    valeur = _scalaire(tete)
+    return None if valeur in ("", "null", "~") and tete[:1] not in ('"', "'") else valeur
+
+
+def lire_entete(texte):
+    """Les seules clés harness_* de la note."""
+    lignes, fin = _decouper(texte)
+    if fin is None:
+        return {}
+    try:
+        return {cle: _valeur(lignes, *bornes) for cle, bornes in _blocs(lignes, fin).items()}
+    except ValueError as erreur:
+        raise Refus(f"valeur illisible dans l'en-tête : {erreur}") from erreur
+
+
+def _rendre(cle, valeur):
+    if isinstance(valeur, bool):
+        return f"{cle}: {'true' if valeur else 'false'}"
+    if cle in ("harness_id", "harness_niveau", "harness_mobile"):
+        return f"{cle}: {valeur}"
+    return f"{cle}: {json.dumps(valeur, ensure_ascii=False)}"
+
+
+def ecrire_entete(texte, valeurs):
+    """Remplace ou ajoute les clés données ; tout le reste de la note est rendu à l'identique."""
+    lignes, fin = _decouper(texte)
+    if fin is None:
+        marque = "﻿" if texte.startswith("﻿") else ""
+        saut = "\r\n" if "\r\n" in texte else "\n"
+        entete = ["---", *(_rendre(c, v) for c, v in valeurs.items()), "---", ""]
+        return marque + saut.join(entete) + texte.removeprefix(marque)
+    retour = "\r" if lignes[0].endswith("\r") else ""
+    blocs = _blocs(lignes, fin)
+    lignes[fin:fin] = [_rendre(c, v) + retour for c, v in valeurs.items() if c not in blocs]
+    # de bas en haut : les rangs des blocs précédents restent valables
+    for cle in sorted(valeurs.keys() & blocs.keys(), key=blocs.get, reverse=True):
+        debut, apres = blocs[cle]
+        lignes[debut:apres] = [_rendre(cle, valeurs[cle]) + retour]
+    return "\n".join(lignes)
+
+
 # ---------- garde ----------
 
 def _texte_sur(texte):

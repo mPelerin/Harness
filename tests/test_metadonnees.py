@@ -102,5 +102,57 @@ class GardeTest(CoffreJetable):
                 m.charger(self.autorite)
 
 
+class FrontmatterTest(unittest.TestCase):
+    NOTE = ("---\n"
+            "zeta: 'dernier'   # commentaire\n"
+            "harness_niveau: light\n"
+            "tags:\n"
+            "- a\n"
+            "description: |\n"
+            "  harness_id: leurre\n"
+            "\n"
+            "harness_risques:\n"
+            "  - paiement\n"
+            "\n"
+            "# garde ce commentaire\n"
+            "  - \"données\"\n"
+            "alpha: 1\n"
+            "---\n"
+            "# Titre\n\n---\nharness_id: dans le corps\n")
+
+    def test_lecture(self):
+        self.assertEqual(m.lire_entete(self.NOTE), {"harness_niveau": "light", "harness_risques": ["paiement", "données"]})
+        self.assertEqual(m.lire_entete("sans en-tête\n"), {})
+        self.assertEqual(
+            m.lire_entete("---\nharness_techno: 'l''outil' # x\nharness_fils: [a, \"b:c\"]\nharness_mobile:\n"
+                          "harness_incubation: false\nharness_risques: []\n---\n"),
+            {"harness_techno": "l'outil", "harness_fils": ["a", "b:c"], "harness_mobile": None,
+             "harness_incubation": False, "harness_risques": []})
+
+    def test_ecriture_ne_touche_que_les_cles_visees(self):
+        neuf = m.ecrire_entete(self.NOTE, {"harness_niveau": "advanced", "harness_incubation": True})
+        self.assertEqual(neuf, self.NOTE.replace("harness_niveau: light", "harness_niveau: advanced")
+                         .replace("alpha: 1\n", "alpha: 1\nharness_incubation: true\n"))
+        neuf = m.ecrire_entete(self.NOTE, {"harness_risques": ["x"]})
+        self.assertEqual(neuf, self.NOTE.replace('harness_risques:\n  - paiement\n\n# garde ce commentaire\n  - "données"\n',
+                                                 'harness_risques: ["x"]\n'))
+
+    def test_fins_de_ligne_bom_et_note_sans_entete(self):
+        crlf = "﻿---\r\nautre: 1\r\n---\r\ncorps\r\n"
+        self.assertEqual(m.ecrire_entete(crlf, {"harness_niveau": "light"}),
+                         "﻿---\r\nautre: 1\r\nharness_niveau: light\r\n---\r\ncorps\r\n")
+        self.assertEqual(m.ecrire_entete("# Titre\n", {"harness_niveau": "light"}),
+                         "---\nharness_niveau: light\n---\n# Titre\n")
+
+    def test_formes_ambigues_refusees(self):
+        for entete in ("harness_id: a\nharness_id: b", '"harness_id": a', "harness_id : a", "harness_id:a",
+                       "harness_id: |\n  a", "harness_id: *ancre", "harness_id: a\n  suite", "harness_fils: [a",
+                       "harness_fils:\n  - a: b", "  harness_id: a", "{harness_id: a}", 'harness_id: "a" b'):
+            with self.assertRaises(m.Refus, msg=entete):
+                m.lire_entete(f"---\n{entete}\n---\n")
+        with self.assertRaises(m.Refus):
+            m.ecrire_entete("---\njamais fermé\n", {"harness_niveau": "light"})
+
+
 if __name__ == "__main__":
     unittest.main()
