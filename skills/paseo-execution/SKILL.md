@@ -1,12 +1,12 @@
 ---
 name: paseo-execution
-description: Pilote des agents de code par la CLI Paseo, un ticket ou deux en parallèle. Préflight, brief de dev, PR en brouillon, revue indépendante Codex, une correction de cause racine, contrôles du pilote, mesures. S'arrête à la porte 2, ne fusionne rien. À utiliser quand une mission demande Paseo, des agents Claude ou Codex, ou deux tickets disjoints menés ensemble.
+description: Pilote des agents de code par la CLI Paseo, un ticket ou deux en parallèle. Préflight, brief de dev, PR en brouillon, revue indépendante Codex, une correction ciblée, contrôles du pilote, mesures. S'arrête à la porte 2, ne fusionne rien. À utiliser quand une mission demande Paseo, des agents Claude ou Codex, ou deux tickets disjoints menés ensemble.
 ---
 
 # Paseo execution : piloter des agents de code, sans passer les portes
 
 ## But
-Exécuter un ou deux tickets avec des agents Paseo (dev, PR, revue), prouver le résultat avec des
+Exécuter un ou deux tickets avec des agents Paseo (dev, correction, revue), prouver le résultat avec des
 scripts, et s'arrêter à la porte 2. Hermès reste le seul orchestrateur : il choisit les modèles par rôle,
 pas un profil par rôle.
 
@@ -22,8 +22,8 @@ pas un profil par rôle.
 
 ## Réutilisé, rien de recréé
 `feature`, `livrer`, `revue`, `verifier` (méthode et portes), le skill de pilotage Paseo de l'orchestrateur
-s'il existe (commandes), `docs/modeles.md` (niveaux de modèles), `methode/portes.md`, `pre-vol.sh` (prérequis).
-Neuf ici : 8 scripts, 3 briefs, 1 matrice, 2 références. Tout s'exécute sous le compte non root qui possède
+s'il existe (commandes, hors politique de cette V0.1), `methode/portes.md`, `pre-vol.sh` (prérequis).
+Neuf ici : 8 scripts, 2 briefs et 1 fiche pilote, 1 matrice, 2 références. Tout s'exécute sous le compte non root qui possède
 les dépôts : `sudo -n -u <compte> -H bash <chemin>/scripts/<script>.sh ...` (les scripts refusent root).
 
 ## Deux modes, jamais ensemble
@@ -35,7 +35,7 @@ Disponible ne veut pas dire activé. `scripts/paseo-contexte.sh` donne le mode, 
 | --- | --- |
 | **Orchestré** : session Hermès (mode principal). Hermès délègue, Claude Code développe, Codex relit. | Oui |
 | **Autonome** : l'utilisateur a lancé Claude Code lui-même avec `PASEO_EXEC_AUTONOME=1` et demande `paseo-execution`. | Oui : activation ET `--demande-explicite`, sans orchestration Hermès active |
-| **Délégué** : agent Claude ou Codex lancé par Paseo ou par Hermès (dev, PR, revue). | Non |
+| **Délégué** : agent Claude ou Codex lancé par Paseo ou par Hermès (dev, correction, revue). | Non |
 | **Indéterminé** : chaîne de processus illisible, ou toute erreur de classement. | Non |
 
 - Un agent délégué ne lance, ne relance, ne planifie ni ne modifie aucun agent : il rend son résultat au pilote.
@@ -43,7 +43,7 @@ Disponible ne veut pas dire activé. `scripts/paseo-contexte.sh` donne le mode, 
   lit cette variable dans l'environnement de la session ; sans elle, autonome = refus.
 - Chaque agent porte `--label harness-orchestre=hermes` (orchestré) ou `harness-orchestre=autonome`. Au préflight
   et à chaque lancement (CLI ou MCP), tout agent hors de l'orchestration en cours compte : `initializing` ou
-  `running` = actif, refus ; `idle` et `closed` ne bloquent pas ; `error`, autre statut ou liste illisible =
+  `running` = actif, refus ; `idle` et `closed` ne bloquent pas ; `error`, autre statut identifiant absent ou ambigu, ou liste illisible =
   ambigu, refus. Les agents de l'orchestration en cours ne bloquent pas, et un envoi (`send`) à l'un d'eux
   reste permis. Si ce contrôle échoue, le préflight s'arrête avant toute commande Git.
 - Préflight : base différente de `origin` ou commande Git en erreur = ECHEC ; `--sans-reseau` = INCOMPLET
@@ -60,46 +60,48 @@ Disponible ne veut pas dire activé. `scripts/paseo-contexte.sh` donne le mode, 
 - Garde-fou contre l'erreur, pas une frontière de sécurité. Voies non fermées, garanties de l'auditeur Codex et
   points d'arbitrage : `references/limites-antirecursion.md`.
 
+## Avant tout lancement
+- Passer `paseo-preflight.sh --depot D --base preprod --verif ... --dossier-verif ...`. Un ECHEC ou un
+  résultat INCOMPLET arrête la mission. Le préflight ne met pas la base à jour. Pour deux tickets, renseigner
+  `--perimetre` pour chacun : les fichiers autorisés doivent être disjoints.
+- Relever les identifiants avec `paseo workspace ls --json` et `paseo ls -g --json`. Vérifier le
+  chemin, la branche du worktree et les options natives avec l'aide de la version installée. Utiliser
+  `paseo run --workspace ID` dans le workspace existant. Ne pas lancer sur le seul `--cwd` si cela crée
+  implicitement un workspace. Si une création est indispensable, expliquer pourquoi et demander l'accord.
+  Une correction ou une revue ne justifie pas une création.
+- Suivre `references/matrice-roles-modeles.md` pour les modèles et efforts Paseo. Vérifier les deux
+  auprès du démon avant le lancement. Ne substituer aucun modèle ni effort sans accord.
+
 ## Étapes
-1. **Lire l'existant.** AGENTS.md du projet, ticket (`gh issue view N --json title,body`, sans `--json` l'erreur
-   Projects classic casse la commande), note du vault, `pre-vol.sh`. Ne pas refaire un diagnostic déjà écrit.
-2. **Préflight.** `paseo-preflight.sh --depot D --base preprod --avancer --verif ... --dossier-verif ...
-   --perimetre T5=a,b --perimetre T6=c --modele claude/... --modele codex/...`. Un ECHEC arrête la mission.
-   Les périmètres de deux tickets doivent être disjoints, README, AGENTS.md et workflows compris.
-3. **Choisir les modèles** dans `references/matrice-roles-modeles.md`, sans créer d'autre table.
-4. **Écrire les briefs** depuis `templates/` dans un dossier de passage `install -d -m 755 /tmp/<mission>`
-   (le compte d'exécution doit pouvoir les lire, jamais 777 : approbation assurée). Si ce dossier est à root,
-   les sorties des commandes sous ce compte (JSON de `run`, fichier de `paseo-mesures.py`) vont dans un
-   sous-dossier `install -d -m 755 -o <compte> -g <compte> <dossier>/sortie`. Remplir chaque `{{CHAMP}}`. Les cas limites sont choisis pour CE ticket :
-   n'écrire que ceux qui peuvent réellement casser sa fonction, pas une liste fixe.
-5. **Lancer le dev.** `paseo run --no-wait --json --provider ... --mode auto --cwd D --new-workspace worktree
-   --worktree-mode branch-off --new-branch N-mots --base preprod --worktree-slug N-mots
-   --label harness-orchestre=hermes "$(cat brief)"`.
-   Mode `auto` : jamais `bypassPermissions`. Marquer chaque envoi et chaque retour de `paseo wait` avec
-   `paseo-mesures.py marquer` (debut au lancement, fin au retour).
-6. **Contrôles du pilote** après chaque tour : `paseo-verifier.sh --worktree W --base preprod --commits 1
-   --verif ... --autorises ...`. Ne pas se fier au compte rendu de l'agent.
-7. **PR en brouillon** par un agent Sonnet du même workspace (`templates/brief-pr.md`), puis le pilote
-   relance `paseo-verifier.sh --pousse BRANCHE --depot-gh C/D --main-sha SHA`.
-8. **Revue indépendante** : agent Codex dans le même workspace, `templates/brief-revue.md`, sur le SHA poussé,
-   sans les échanges de l'auteur. L'auditeur ne modifie rien : après sa revue, `paseo-verifier.sh --sha SHA`
-   prouve HEAD identique et arbre propre. S'il a touché au code, c'est un ECHEC à rapporter.
-9. **Correction, un cycle automatique au plus.** Envoyer le message de correction du brief de dev par
-   `paseo send` (même session). Le dev cherche la cause racine et les cas semblables, les corrige, ajoute un
-   test par famille, puis seulement soumet. Rien n'est poussé : `--amend` avant push, second commit après.
-   Re-revue Codex sur le nouveau SHA. Une re-revue encore négative est rapportée telle quelle : un second cycle
-   exige l'autorisation de l'utilisateur.
-10. **Deux tickets : combinaison.** `paseo-combine.sh --depot D --base preprod --branche A --branche B ...`
-    (clone jetable, aucun commit, rien n'est supprimé). Ajouter à la main un essai d'intégration si les tickets
-    s'appellent.
-11. **Terminal dédié, seulement si utile** (voir plus bas).
-12. **Mesures et bilan.** `paseo-mesures.py calculer --fichier F`. Écrire le bilan dans le vault (`09 Journal/`)
-    avec preuves, écarts et ce qui n'a pas été vérifié.
+1. **Hermès cadre.** Lire l'existant et préparer un brief court (`templates/brief-dev.md`) : fichiers
+   autorisés, critères vérifiables, commande de test. Vérifier le worktree et le SHA de départ.
+2. **Claude développe.** Dans le workspace identifié, produire un commit et ses preuves. Utiliser
+   `--no-wait`, le fournisseur/modèle et `--thinking` de la matrice, le label du mode et `auto` pour Claude.
+   Ni push ni PR par l'agent.
+3. **Codex relit en lecture seule.** Même workspace, brief indépendant (`templates/brief-revue.md`),
+   diff du commit, critères et impacts directs seulement. Vérifier le SHA et l'arbre après la revue.
+4. **Hermès arbitre.** Ne retenir comme bloquant qu'un critère non respecté, une régression démontrée
+   ou un risque concret significatif. Ne pas renvoyer automatiquement tous les constats.
+5. **Claude corrige.** `paseo send` à la session de développement, uniquement pour les bloquants retenus.
+   Un seul cycle automatique, sans recherche systématique hors périmètre. Relever le nouveau SHA.
+6. **Codex revoit le correctif.** Réutiliser la session de revue, vérifier uniquement le diff du
+   correctif et ses impacts directs. Si des bloquants restent, s'arrêter pour décision humaine.
+7. **Hermès vérifie et prépare la PR.** Contrôler SHA, arbre, périmètre et tests avec `paseo-verifier.sh`.
+   Faire les opérations Git déterministes et préparer la PR en brouillon avec `templates/brief-pr.md`,
+   sans agent de publication et seulement dans les limites d'autorisation du ticket. Lire la CI par SHA.
+8. **Validation humaine.** Rendre le bilan et s'arrêter à la porte 2. Ne rien fusionner.
+
+## Budget de suivi
+Développement : 8 minutes. Revue : 4 minutes par passage. Correction : 4 minutes. Mesurer chaque
+phase avec les outils existants. Utiliser `paseo wait` avec un délai borné confirmé par son aide locale,
+puis `paseo inspect` et `paseo logs` pour distinguer fin, permission et poursuite. Un délai de CLI n'est
+pas un arrêt de l'agent. Au dépassement, suspendre toute étape automatique et rendre un point d'étape
+avec l'état réel et le dernier SHA connu. Aucune prolongation sans validation humaine.
 
 ## Mission courte en lecture seule
 Inspection plus tests par un seul agent Codex, sans rien changer au dépôt : copie `git archive` dans `/tmp`,
 avant/après Git comparés, SHA local contre `ls-remote` sans fetch. Recette et preuves dans
-`references/mission-lecture-seule.md`. Le préflight `--avancer` n'y a pas sa place.
+`references/mission-lecture-seule.md`.
 
 ## Terminal Paseo dédié
 Créer un terminal quand la mission a besoin d'une exécution interactive, de logs à suivre, d'un serveur de

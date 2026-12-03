@@ -1,4 +1,4 @@
-Tu publies le travail du ticket #{{NUMERO}} : {{TITRE}}, dépôt {{DEPOT}}, branche {{BRANCHE}}. Tu ne codes pas.
+Fiche réservée au pilote Hermès pour le ticket #{{NUMERO}} : {{TITRE}}, dépôt {{DEPOT}}, branche {{BRANCHE}}. Ne délègue pas la publication. Ne pousse et ne prépare la PR que si le périmètre le permet.
 
 ## Contrôles avant de pousser
 1. `git status --short` vide, `git rev-list --count {{BASE}}..HEAD` égal à {{NB_COMMITS}}.

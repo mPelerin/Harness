@@ -166,7 +166,12 @@ verifier_pas_de_concurrence() {
   command -v paseo >/dev/null 2>&1 || { echec "paseo introuvable : concurrence non contrôlable"; return; }
   if ! tous="$(paseo ls -g --json 2>/dev/null)" || ! miens="$(paseo ls -g --label "$propre" --json 2>/dev/null)" \
      || ! etat="$(jq -nr --argjson tous "$tous" --argjson miens "$miens" '
+         def ids_valides:
+           all(.[]; (.id | if type == "string" then test("^[^[:space:][:cntrl:]]+$") else false end))
+           and ((map(.id) | unique | length) == length);
          if ($tous | type) != "array" or ($miens | type) != "array" then "illisible"
+         elif ($tous | ids_valides | not) or ($miens | ids_valides | not)
+              or (([$miens[].id] - [$tous[].id]) | length > 0) then "ids_ambigus"
          else [$miens[].id] as $ids | [$tous[] | select(.id as $i | ($ids | index($i)) == null)] as $autres
            | if any($autres[]; (.status | IN("initializing", "running", "idle", "closed")) | not) then "ambigu"
              else [$autres[] | select(.status == "initializing" or .status == "running")] | length | tostring end
@@ -175,6 +180,7 @@ verifier_pas_de_concurrence() {
   fi
   case "$etat" in
     0) ok "aucun agent actif hors de l'orchestration $propre" ;;
+    ids_ambigus) echec "identifiant d’agent absent ou ambigu : concurrence non contrôlable, refus" ;;
     ambigu) echec "état ambigu (statut error ou inconnu) d'un agent hors de l'orchestration $propre : refus, décision humaine" ;;
     ''|illisible|*[!0-9]*) echec "liste des agents Paseo illisible : concurrence non contrôlable" ;;
     *) echec "$etat agent(s) actif(s) (initializing ou running) hors de l'orchestration $propre : pas de concurrence" ;;

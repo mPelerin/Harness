@@ -8,7 +8,7 @@ changer au dépôt : pas de worktree, pas de PR, pas de revue. Une seule session
 2. Git du dépôt, toujours sous le compte d'exécution (`git -C D`), en lecture : `status --porcelain=v1 -b`,
    `rev-parse HEAD preprod main`, `for-each-ref --format='%(refname) %(objectname)'` (sauvé dans un fichier
    `/tmp/...`), `worktree list`, `ls-remote origin refs/heads/preprod refs/heads/main`.
-3. Ne pas lancer `paseo-preflight.sh --avancer` : il met à jour des références. Contrôler à la main
+3. Ne pas lancer `paseo-preflight.sh --avancer` : cette option est refusée en V0.1. Contrôler à la main
    fournisseurs et modèle (`paseo provider models codex`), et l'absence d'agent actif, statut `initializing` ou `running`
    (`paseo ls -g --label harness-orchestre=hermes --json`).
 4. SHA local différent du SHA distant (`ls-remote`) : tester le SHA local, le dire en tête du compte rendu,

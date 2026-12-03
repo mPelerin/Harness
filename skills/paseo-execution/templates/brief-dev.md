@@ -1,7 +1,7 @@
 /ponytail full
 
 Tu développes le ticket #{{NUMERO}} : {{TITRE}}, dépôt {{DEPOT}}.
-Tu es dans un worktree, sur la branche {{BRANCHE}}, créée depuis {{BASE}}. Ne change pas de branche.
+Réutilise le worktree du workspace indiqué par le pilote, sur la branche {{BRANCHE}}, base {{BASE}}. Ne change pas de branche.
 
 ## Critères d'acceptation (copiés du ticket)
 {{CRITERES}}
@@ -32,19 +32,11 @@ ce que tu n'as pas pu vérifier. Cite la preuve que Ponytail était actif.
 
 ---
 
-# Message de correction (à envoyer par `paseo send` quand la revue rend des constats)
+# Message de correction (à envoyer par `paseo send` après arbitrage)
 
-Voici les constats de la revue sur le SHA {{SHA_RELU}} :
+Corrige uniquement ces bloquants retenus par Hermès sur le SHA {{SHA_RELU}} :
 {{CONSTATS}}
 
-Avant de corriger :
-1. Pour chaque constat, trouve la cause racine : pourquoi le code ou le test le permettait.
-2. Cherche les cas semblables dans le même code (même famille d'entrée, même fonction, même schéma de test).
-   Liste ce que tu as cherché et trouvé, même quand tu ne trouves rien.
-3. Corrige la cause, pas seulement le cas cité. Ajoute un test par famille, pas un par exemple.
-4. Vérifie qu'un nouveau test échoue sur l'ancien code.
-
-Puis soumets : {{MODE_CORRECTION}} (`git commit --amend --no-edit` si rien n'est poussé, un second commit sinon).
-Même règles : un seul changement logique, pas de push, pas de PR. Compte rendu : cause racine par constat,
-cas semblables cherchés, tests ajoutés, sortie complète des tests, nouveau SHA.
-Ceci est le seul cycle de correction prévu. Si un défaut voisin apparaît à la re-revue, il sera rapporté tel quel.
+Reste dans le même worktree. Corrige le défaut, vérifie ses impacts directs et cite le test ciblé.
+Ne cherche pas systématiquement des familles de défauts hors périmètre. Rends le nouveau SHA et la
+preuve des tests. Ni push ni PR. C'est l'unique cycle automatique ; toute suite demande un accord humain.

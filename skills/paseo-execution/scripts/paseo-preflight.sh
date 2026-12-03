@@ -1,15 +1,13 @@
 #!/usr/bin/env bash
 # paseo-preflight.sh : contrôles avant de lancer des agents Paseo sur un ou plusieurs tickets.
-# Ne modifie rien : sans --avancer, le SHA distant est lu par git ls-remote (aucun fetch, aucune référence
-# ni index modifiés). Avec --avancer : git fetch de la base puis merge --ff-only, seulement si la base est
-# la branche courante et propre, puis contrôle du SHA final.
+# Préflight en lecture seule : git ls-remote, sans fetch ni modification de références ou d'index.
 # À lancer sous le compte non root qui possède le dépôt : sudo -n -u <compte> -H bash paseo-preflight.sh ...
 #
 # Usage :
-#   paseo-preflight.sh --depot DOSSIER [--base preprod] [--avancer] [--sans-reseau]
+#   paseo-preflight.sh --depot DOSSIER [--base preprod] [--sans-reseau]
 #       [--verif "python3 -m unittest" --dossier-verif code]
 #       [--perimetre NOM=chemin,chemin ...]   (un par ticket, au moins deux pour tester l'intersection)
-#       [--modele fournisseur/modele ...]     (ex. claude/claude-opus-5-5, codex/gpt-6.2-sol)
+#       [--modele fournisseur/modele ...]     (ex. claude/claude-sonnet-5-5, codex/gpt-6.2-sol)
 #       [--paseo]                              (le démon répond)
 #       [--demande-explicite]                  (mode autonome : l'utilisateur a demandé paseo-execution ;
 #                                               la session doit aussi porter PASEO_EXEC_AUTONOME=1)
@@ -30,14 +28,14 @@ DIR_SCRIPT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "$DIR_SCRIPT/paseo-lib.sh"
 refuser_root
 
-incomplet=0; explicite=0; depot=""; base="preprod"; avancer=0; reseau=1; verif=""; dossier_verif=""; paseo=0
+incomplet=0; explicite=0; depot=""; base="preprod"; reseau=1; verif=""; dossier_verif=""; paseo=0
 noms=(); listes=(); modeles=()
 
 while [ $# -gt 0 ]; do
   case "$1" in
     --depot) [ $# -ge 2 ] || usage_et_sortie; depot="$2"; shift 2 ;;
     --base) [ $# -ge 2 ] || usage_et_sortie; base="$2"; shift 2 ;;
-    --avancer) avancer=1; shift ;;
+    --avancer) die "--avancer est désactivé en V0.1 : le préflight est en lecture seule" ;;
     --sans-reseau) reseau=0; shift ;;
     --verif) [ $# -ge 2 ] || usage_et_sortie; verif="$2"; shift 2 ;;
     --dossier-verif) [ $# -ge 2 ] || usage_et_sortie; dossier_verif="$2"; shift 2 ;;
@@ -96,30 +94,13 @@ if [ "$reseau" -eq 1 ]; then
     echec "origin/$base illisible par ls-remote (réseau, droits, remote ou branche absents) : état inconnu"
   elif [ -n "$locale" ] && [ "$distante" = "$locale" ]; then
     ok "$base local égal à origin/$base (${distante:0:12}, ls-remote, sans fetch)"
-  elif [ "$avancer" -eq 0 ]; then
+  else
     if [ -n "$locale" ] && git -C "$racine" cat-file -e "$distante^{commit}" 2>/dev/null \
        && git -C "$racine" merge-base --is-ancestor "$distante" "$locale"; then
       echec "$base local ${locale:0:12} différent de origin/$base ${distante:0:12} : en avance, non poussé"
     else
-      echec "$base local ${locale:0:12} différent de origin/$base ${distante:0:12} : en retard ou divergé, relancer avec --avancer"
+      echec "$base local ${locale:0:12} différent de origin/$base ${distante:0:12} : en retard ou divergé, décision humaine"
     fi
-  elif ! courante="$(git -C "$racine" branch --show-current)" || ! etat="$(git -C "$racine" status --porcelain)"; then
-    echec "état Git illisible (branch ou status en erreur) : rien n'est modifié"
-  elif [ "$courante" != "$base" ] || [ -n "$etat" ]; then
-    echec "--avancer demande que $base soit la branche courante et l'arbre propre : rien n'est modifié"
-  elif ! git -C "$racine" fetch --quiet origin "$base"; then
-    echec "git fetch origin $base impossible"
-  elif git -C "$racine" merge-base --is-ancestor "$locale" "refs/remotes/origin/$base"; then
-    retard="$(git -C "$racine" rev-list --count "$locale..refs/remotes/origin/$base")"
-    if git -C "$racine" merge --ff-only --quiet "refs/remotes/origin/$base"; then ok "$base avancé de $retard commit(s) (ff-only)"
-    else echec "ff-only a échoué"; fi
-  else
-    echec "$base local et origin/$base ont divergé (ou $base en avance) : décision humaine"
-  fi
-  if [ "$avancer" -eq 1 ] && [ "$NB_ECHECS" -eq 0 ]; then
-    final="$(git -C "$racine" rev-parse --verify --quiet "refs/heads/$base^{commit}" || true)"
-    if [ -n "$final" ] && distante="$(distant)" && [ "$final" = "$distante" ]; then ok "$base final égal à origin/$base (${final:0:12})"
-    else echec "$base final ${final:0:12} différent de origin/$base après --avancer"; fi
   fi
   if ! symref="$(git -C "$racine" ls-remote --symref origin HEAD 2>/dev/null)"; then
     echec "branche par défaut du dépôt distant illisible (ls-remote --symref)"

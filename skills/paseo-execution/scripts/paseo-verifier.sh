@@ -118,14 +118,22 @@ fi
 # --- Fichiers touchés -------------------------------------------------------------
 # --no-renames : un fichier renommé compte sous son ancien ET son nouveau nom. -z : noms bruts, accents
 # compris, jamais cités ni échappés par Git.
-perimetre() { git -C "$racine" diff -z --no-renames --name-only "$base_ref...HEAD" | tr '\0' '\n'; }
+lire_perimetre() {
+  local -n chemins=$1
+  local fd pid
+  exec {fd}< <(git -C "$racine" diff -z --no-renames --name-only "$base_ref...HEAD") || return 1
+  pid=$!
+  local lecture=0
+  mapfile -d '' -t chemins <&"$fd" || lecture=1
+  exec {fd}<&-
+  wait "$pid" && [ "$lecture" -eq 0 ]
+}
 references() { git -C "$racine" for-each-ref --format='%(refname) %(objectname)'; }
 touches=()
-if ! liste="$(perimetre)"; then
+if ! lire_perimetre touches; then
   echec "git diff $base...HEAD impossible : périmètre non contrôlé"
-elif [ -n "$liste" ]; then
-  mapfile -t touches <<< "$liste"
-  ok "fichiers touchés (${#touches[@]}) : ${touches[*]}"
+elif [ "${#touches[@]}" -gt 0 ]; then
+  ok "fichiers touchés (${#touches[@]}) : $(printf '%q ' "${touches[@]}")"
 fi
 if [ "${#permis[@]}" -gt 0 ]; then
   hors=0
@@ -157,7 +165,9 @@ if [ -n "$verif" ]; then
     if ! refs_apres="$(references)" || [ "$refs_apres" != "$refs_avant" ]; then
       echec "après les tests : références modifiées ou illisibles (base, branches) : verdict de périmètre caduc"
     fi
-    if ! liste_apres="$(perimetre)" || [ "$liste_apres" != "$liste" ]; then
+    touches_apres=()
+    if ! lire_perimetre touches_apres || [ "${#touches_apres[@]}" -ne "${#touches[@]}" ] \
+       || [ "$(printf '%q ' "${touches_apres[@]}")" != "$(printf '%q ' "${touches[@]}")" ]; then
       echec "après les tests : périmètre recalculé différent ou illisible"
     fi
   else

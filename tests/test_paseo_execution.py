@@ -285,37 +285,39 @@ class TestPreflight(DepotJetable):
             git(self.depot, "rebase", "-q", "preprod", b)
         git(self.depot, "checkout", "-q", "t5")
 
-    def test_base_obsolete_lue_sans_fetch_puis_avancer_et_divergence(self):
+    def test_base_obsolete_lue_sans_fetch_et_avancer_refuse(self):
         self.addCleanup(self.remettre_en_etat)
         self.avancer_origin("retard")
         git(self.depot, "checkout", "-q", "preprod")
         avant = self.references()
         r = self.bash(PREFLIGHT, "--depot", str(self.depot), "--base", "preprod")
-        self.assertEqual(r.returncode, 1, r.stdout)                  # base en retard : pas prêt
-        self.assertIn("différent de origin/preprod", r.stdout)
-        self.assertEqual(self.references(), avant, "sans --avancer, aucune référence ne bouge (pas de fetch)")
-        # --avancer hors de la branche de base : refus, rien ne bouge.
-        git(self.depot, "checkout", "-q", "t5")
-        r = self.bash(PREFLIGHT, "--depot", str(self.depot), "--base", "preprod", "--avancer")
         self.assertEqual(r.returncode, 1, r.stdout)
+        self.assertIn("différent de origin/preprod", r.stdout)
         self.assertEqual(self.references(), avant)
-        git(self.depot, "checkout", "-q", "preprod")
-        r = self.bash(PREFLIGHT, "--depot", str(self.depot), "--base", "preprod", "--avancer")
-        self.assertEqual(r.returncode, 0, r.stdout)
-        self.assertIn("avancé de 1 commit", r.stdout)
-        self.assertIn("preprod final égal à origin/preprod", r.stdout)
-        self.assertTrue((self.depot / "retard.txt").exists())
-        # Base en avance : pas prêt non plus.
+        journal = self.base / "journal refus avancer.txt"
+        r = self.bash(PREFLIGHT, "--depot", str(self.depot), "--base", "preprod", "--avancer",
+                      chemin_avant=str(self.faux_git), env={"FAUX_GIT_JOURNAL": str(journal)})
+        self.assertEqual(r.returncode, 2, r.stdout)
+        self.assertIn("--avancer", r.stdout + r.stderr)
+        self.assertFalse(journal.exists())
+        self.assertEqual(self.references(), avant)
+        self.assertFalse((self.depot / "retard.txt").exists())
         ecrire(self.depot / "local.txt", "l\n")
         git(self.depot, "add", "-A")
         git(self.depot, "commit", "-q", "-m", "Commit local")
         r = self.bash(PREFLIGHT, "--depot", str(self.depot), "--base", "preprod")
         self.assertEqual(r.returncode, 1, r.stdout)
-        # Divergence : un commit local et un commit distant différents, --avancer refuse.
-        self.avancer_origin("distant2")
-        r = self.bash(PREFLIGHT, "--depot", str(self.depot), "--base", "preprod", "--avancer")
-        self.assertEqual(r.returncode, 1, r.stdout)
-        self.assertIn("ont divergé", r.stdout)
+        self.assertIn("en retard ou divergé", r.stdout)
+
+    def test_identifiants_ambigus_refuses(self):
+        for ids in ((None,), ("",), ("a", "a")):
+            with self.subTest(ids=ids):
+                agents = [dict(status="idle", labels={"harness-orchestre": "hermes"},
+                               **({"id": i} if i is not None else {})) for i in ids]
+                ls = self.json_jetable("ls identifiants.json", agents)
+                r = self.bash(PREFLIGHT, "--depot", str(self.depot), env={"FAUX_PASEO_LS": ls})
+                self.assertEqual(r.returncode, 1, r.stdout)
+                self.assertIn("identifiant", r.stdout)
 
     def test_etat_distant_inconnu_refuse(self):
         """Base locale présente, absente d'origin : refus à cause du distant, pas de la base locale."""
@@ -331,13 +333,11 @@ class TestPreflight(DepotJetable):
         self.avancer_origin("panne")
         git(self.depot, "checkout", "-q", "preprod")
         avant = self.references()
-        for panne in ("status", "ls-remote"):
-            with self.subTest(panne=panne):
-                r = self.bash(PREFLIGHT, "--depot", str(self.depot), "--base", "preprod", "--avancer",
-                              chemin_avant=str(self.faux_git), env={"FAUX_GIT_PANNE": panne})
-                self.assertEqual(r.returncode, 1, r.stdout)
-                self.assertEqual(self.references(), avant)
-                self.assertFalse((self.depot / "panne.txt").exists())
+        r = self.bash(PREFLIGHT, "--depot", str(self.depot), "--base", "preprod",
+                      chemin_avant=str(self.faux_git), env={"FAUX_GIT_PANNE": "ls-remote"})
+        self.assertEqual(r.returncode, 1, r.stdout)
+        self.assertEqual(self.references(), avant)
+        self.assertFalse((self.depot / "panne.txt").exists())
         # ls-remote qui imprime le bon SHA puis échoue, base à jour : pas de succès non plus.
         git(self.depot, "fetch", "-q", "origin", "preprod")
         git(self.depot, "merge", "-q", "--ff-only", "origin/preprod")
@@ -364,7 +364,7 @@ class TestPreflight(DepotJetable):
         git(self.depot, "checkout", "-q", "preprod")
         avant = self.references()
         ls = self.json_jetable("ls actif.json", [{"id": "a", "status": "running", "labels": {"harness-orchestre": "autonome"}}])
-        r = self.bash(PREFLIGHT, "--depot", str(self.depot), "--base", "preprod", "--avancer", env={"FAUX_PASEO_LS": ls})
+        r = self.bash(PREFLIGHT, "--depot", str(self.depot), "--base", "preprod", env={"FAUX_PASEO_LS": ls})
         self.assertEqual(r.returncode, 1, r.stdout)
         self.assertIn("hors de l'orchestration harness-orchestre=hermes", r.stdout)
         self.assertEqual(self.references(), avant)
@@ -387,6 +387,16 @@ class TestVerifier(DepotJetable):
         r = self.lancer("--commits", "2")
         self.assertEqual(r.returncode, 1)
         self.assertIn("attendu 2", r.stdout)
+
+    def test_nom_de_fichier_multiligne_autorise_dans_son_dossier(self):
+        nom = "code/ligne\nsuivante.txt"
+        git(self.depot, "checkout", "-q", "t5")
+        ecrire(self.depot / nom, "contenu\n")
+        git(self.depot, "add", "--", nom)
+        git(self.depot, "commit", "-q", "-m", "Chemin multiligne")
+        self.addCleanup(git, self.depot, "reset", "-q", "--hard", "HEAD^")
+        r = self.lancer("--commits", "2", "--autorises", "code", "--verif", "true")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
 
     def test_fichier_hors_perimetre(self):
         r = self.lancer("--autorises", "code/b.py")

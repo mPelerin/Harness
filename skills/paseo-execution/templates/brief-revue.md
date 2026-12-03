@@ -14,11 +14,12 @@ Tu peux lancer les tests et écrire des essais jetables hors du dépôt (par exe
 Fichiers autorisés : {{FICHIERS_AUTORISES}}. Tout autre fichier changé est un constat.
 
 ## Ce que tu fais
-1. Lire le diff complet : `git diff {{BASE}}...HEAD`.
-2. Lancer les tests depuis `{{DOSSIER_VERIF}}` : `{{COMMANDE_VERIF}}`.
-3. Chercher à casser le code avec les cas limites de CE ticket : {{CAS_LIMITES}}.
-   Ajoute ceux que tu juges réellement dangereux pour cette fonction, pas une liste générique.
-4. Pour chaque test d'ordre ou de tri, imaginer une implémentation fausse qui le passerait quand même.
+1. Première revue : lire le diff du commit {{SHA}} (`git show {{SHA}}`), les critères et les impacts directs.
+2. Re-revue : ne lire que le diff `git diff {{SHA_RELU}} {{SHA}}`, les bloquants retenus et leurs impacts directs.
+3. Lancer les tests utiles depuis `{{DOSSIER_VERIF}}` : `{{COMMANDE_VERIF}}`. Pas d'audit global.
+
+Un bloquant correspond à un critère d'acceptation non respecté, une régression démontrée ou un risque
+concret significatif. Hermès arbitre les constats avant de les transmettre au développeur.
 
 ## Rendu
 Première ligne exacte : `VERDICT : APPROUVE` ou `VERDICT : CORRECTIONS NECESSAIRES`.
