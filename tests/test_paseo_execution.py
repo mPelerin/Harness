@@ -7,6 +7,7 @@ appartiennent à baptiste. Aucun test ne touche au dépôt d'un projet ni à Git
 import importlib.util
 import json
 import os
+import re
 import shutil
 import subprocess
 import tempfile
@@ -632,6 +633,28 @@ class TestDisponibilite(unittest.TestCase):
         self.assertEqual(len(ligne), 1, r.stdout[-400:])
         self.assertIn("external", ligne[0])
         self.assertIn("enabled", ligne[0])
+
+
+class TestMissionLectureSeule(unittest.TestCase):
+    """La recette de mission courte en lecture seule est reliée au skill et ne cite que ce qui existe."""
+
+    def test_reference_reliee_et_presente(self):
+        skill = (SKILL / "SKILL.md").read_text(encoding="utf-8")
+        self.assertIn("## Mission courte en lecture seule", skill)
+        self.assertIn("references/mission-lecture-seule.md", skill)
+        reference = SKILL / "references/mission-lecture-seule.md"
+        self.assertTrue(reference.is_file())
+        texte = reference.read_text(encoding="utf-8")
+        for script in set(re.findall(r"paseo-[a-z]+\.(?:sh|py)", texte)):
+            self.assertTrue((SCRIPTS / script).is_file(), script)
+
+    def test_recette_interdit_ce_qui_modifierait_le_depot(self):
+        texte = (SKILL / "references/mission-lecture-seule.md").read_text(encoding="utf-8")
+        for exigence in ("git -C D archive", "aucune commande Git", "ls-remote",
+                         "Ne pas lancer `paseo-preflight.sh --avancer`", "Ne pas fermer la session sans accord"):
+            self.assertIn(exigence, texte)
+        for interdit in ("gh pr merge", "git push", "git fetch", "--amend"):
+            self.assertNotIn(interdit, texte)
 
 
 class TestDocumentationEtPortes(unittest.TestCase):

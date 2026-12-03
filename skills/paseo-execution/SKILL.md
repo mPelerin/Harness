@@ -80,6 +80,11 @@ Disponible ne veut pas dire activé. `scripts/paseo-contexte.sh` donne le mode, 
 12. **Mesures et bilan.** `paseo-mesures.py calculer --fichier F`. Écrire le bilan dans le vault (`09 Journal/`)
     avec preuves, écarts et ce qui n'a pas été vérifié.
 
+## Mission courte en lecture seule
+Inspection plus tests par un seul agent Codex, sans rien changer au dépôt : copie `git archive` dans `/tmp`,
+avant/après Git comparés, SHA local contre `ls-remote` sans fetch. Recette et preuves dans
+`references/mission-lecture-seule.md`. Le préflight `--avancer` n'y a pas sa place.
+
 ## Terminal Paseo dédié
 Créer un terminal quand la mission a besoin d'une exécution interactive, de logs à suivre, d'un serveur de
 développement ou de tests manuels. Pas un terminal par agent : un agent a déjà son flux (`paseo logs`).
