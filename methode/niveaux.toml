@@ -1,0 +1,52 @@
+# Ce qui varie d'un niveau à l'autre. Le socle (socle.toml) s'ajoute toujours.
+#
+#   revue_angles              angles du skill revue pour un changement avec logique, non sensible
+#   revue_angles_sans_logique angles pour un changement de texte, de documentation ou de configuration
+#   revue_autre_modele        "sensible" (tickets sensibles) ou "toujours"
+#   prevol_strict             quand lancer pre-vol --strict
+#   documents                 notes du classeur à remplir ; "*" = toutes. Une note hors liste prend
+#                             le statut obsolete avec la raison "niveau light" écrite dedans
+#   documents_remplis         notes qui ne peuvent pas être déclarées obsolètes
+
+# Du moins exigeant au plus exigeant : la commande "monter" suit cet ordre.
+ordre = ["light", "standard", "advanced"]
+
+[niveaux.light]
+pour = "Un essai ou un petit outil à faible enjeu."
+revue_angles = [1, 2, 3, 4, 7]
+revue_angles_sans_logique = [1, 4, 7]
+revue_autre_modele = "sensible"
+prevol_strict = "avant délégation ou nuit"
+documents = ["Idée brute", "Synthèse discovery", "Pilotage", "PRD", "Stories", "Contraintes techniques", "Critères d'acceptation", "Plan de travail"]
+documents_remplis = []
+
+# Standard est le comportement du moteur avant les niveaux. Un projet sans métadonnées y reste.
+[niveaux.standard]
+pour = "Le cas normal."
+revue_angles = [1, 2, 3, 4, 5, 6, 7, 8]
+revue_angles_sans_logique = [1, 4, 7]
+revue_autre_modele = "sensible"
+prevol_strict = "avant délégation ou nuit"
+documents = ["*"]
+documents_remplis = []
+
+[niveaux.advanced]
+pour = "Un projet dont une panne ou une fuite coûterait cher."
+revue_angles = [1, 2, 3, 4, 5, 6, 7, 8]
+revue_angles_sans_logique = [1, 2, 3, 4, 5, 6, 7, 8]
+revue_autre_modele = "toujours"
+prevol_strict = "avant tout lot"
+documents = ["*"]
+documents_remplis = ["Sécurité", "Plan de test", "Déploiement"]
+
+[[niveaux.advanced.controle]]
+ou = "revue"
+texte = "Un autre modèle relit chaque changement. Impossible : écrire \"Revue par le même modèle\" en point d'attention."
+
+[[niveaux.advanced.controle]]
+ou = "verifier"
+texte = "La preuve cite l'état de chaque étape de la CI. Une CI non lancée reste \"non vérifié\"."
+
+[[niveaux.advanced.controle]]
+ou = "pre-vol"
+texte = "pre-vol --strict avant tout lot, même en local."
