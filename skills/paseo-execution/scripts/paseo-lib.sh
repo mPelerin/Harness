@@ -86,3 +86,78 @@ lancer_commande() {
   read -r -a mots <<< "$texte"
   (cd "$dossier" && PYTHONDONTWRITEBYTECODE=1 "${mots[@]}")
 }
+
+# --- Contexte d'exécution ------------------------------------------------------------------------------
+# Deux signaux natifs, sans infrastructure ajoutée :
+#   1. les variables PASEO_AGENT_ID et PASEO_WORKSPACE_ID, posées par Paseo dans tout agent qu'il lance
+#      (relevées dans un agent Claude et dans un agent Codex) ;
+#   2. la chaîne des processus parents (/proc/<pid>/status et cmdline, premiers arguments seulement) : "Paseo Daemon"
+#      au sommet d'un agent délégué, le shell de l'outil terminal d'Hermès au sommet d'une session orchestrée.
+# Résultat sur la sortie standard : mode|raison. Modes :
+#   orchestre    Hermès, sans agent entre lui et le script            -> orchestration permise
+#   autonome     chaîne lisible jusqu'à init, ni Hermès ni Paseo      -> permise sur demande explicite de l'utilisateur
+#   delegue      sous Paseo, ou un agent lancé par Hermès             -> interdite
+#   indetermine  chaîne illisible, coupée ou trop profonde            -> interdite
+# C'est un garde-fou contre l'erreur, pas contre un agent qui falsifierait son environnement.
+detecter_contexte() {
+  local racine="/proc" pid="$$" ppid profondeur=0 args a0 a1 a2 nom
+  local vu_paseo=0 vu_hermes=0 vu_agent=0 agent_sous_hermes=0 atteint_init=0
+  if [ -n "${PASEO_AGENT_ID:-}${PASEO_WORKSPACE_ID:-}" ]; then
+    echo "delegue|variable PASEO_AGENT_ID ou PASEO_WORKSPACE_ID présente"; return 0
+  fi
+  if [ "${PASEO_EXEC_TEST:-}" = "1" ]; then   # arbre de processus fabriqué, pour les tests seulement
+    racine="${PASEO_EXEC_PROC:-/proc}"; pid="${PASEO_EXEC_PID:-$$}"
+  fi
+  while [ "$profondeur" -lt 40 ]; do
+    [ -r "$racine/$pid/status" ] || break
+    ppid="$(awk '/^PPid:/ {print $2}' "$racine/$pid/status" 2>/dev/null)"
+    [[ "$ppid" =~ ^[0-9]+$ ]] || break
+    # Seuls les premiers arguments comptent : le texte d'une commande lancée par un shell (argument de bash -c)
+    # peut citer n'importe quel mot et ne prouve rien.
+    args=(); mapfile -d '' -t args < "$racine/$pid/cmdline" 2>/dev/null
+    a0="${args[0]:-}"; a1="${args[1]:-}"; a2="${args[2]:-}"
+    nom="${a0##*/}"; [ "$nom" = "node" ] && nom="${a1##*/}"
+    case "$a0" in 'Paseo Daemon'*) vu_paseo=1 ;; esac
+    case "$nom" in claude|codex|codex.js) vu_agent=1 ;; esac
+    if [[ "$a1" == "-c" && "$a2" =~ ^source\ [^\ ]*/hermes-snap-[0-9a-f]+\.sh ]] \
+       || [[ "$a0" == */.hermes/tools/python* && "$a1" == "-I" ]] || [ "${a0##*/}" = "hermes" ]; then
+      vu_hermes=1; [ "$vu_agent" -eq 1 ] && agent_sous_hermes=1
+    fi
+    if [ "$pid" -eq 1 ] || [ "$ppid" -le 1 ]; then atteint_init=1; break; fi
+    pid="$ppid"; profondeur=$((profondeur + 1))
+  done
+  if [ "$vu_paseo" -eq 1 ]; then echo "delegue|processus parent Paseo Daemon"
+  elif [ "$agent_sous_hermes" -eq 1 ]; then echo "delegue|agent Claude ou Codex lancé par Hermès"
+  elif [ "$vu_hermes" -eq 1 ]; then echo "orchestre|session Hermès, sans agent intermédiaire"
+  elif [ "$atteint_init" -eq 1 ]; then echo "autonome|chaîne lisible jusqu'à init, sans Hermès ni Paseo"
+  else echo "indetermine|chaîne de processus illisible ou incomplète"; fi
+}
+
+# À appeler au début d'un script qui prépare un lancement d'agents. $1 = 1 si l'utilisateur a demandé le
+# mode autonome (--demande-explicite). Quitte avec le code 3 quand l'orchestration est interdite.
+exiger_orchestration() {
+  local demande="${1:-0}" r mode raison
+  r="$(detecter_contexte)"; mode="${r%%|*}"; raison="${r#*|}"
+  case "$mode" in
+    orchestre) ok "contexte : orchestré par Hermès ($raison)" ;;
+    autonome)
+      if [ "$demande" -eq 1 ]; then ok "contexte : autonome, demandé explicitement ($raison)"
+      else printf 'ECHEC  contexte autonome sans --demande-explicite : l utilisateur doit demander paseo-execution\n'; exit 3; fi ;;
+    *) printf 'ECHEC  contexte %s : orchestration interdite (%s)\n' "$mode" "$raison"; exit 3 ;;
+  esac
+  CONTEXTE_MODE="$mode"
+}
+
+# Mode autonome seulement : aucune orchestration Hermès ne doit être active. Hermès pose le label
+# harness-orchestre=hermes sur chaque agent qu'il lance (paseo run --label harness-orchestre=hermes).
+# Un agent non fermé portant ce label, dans n'importe quel dossier, bloque le lancement.
+verifier_pas_de_concurrence() {
+  command -v paseo >/dev/null 2>&1 || { echec "paseo introuvable : concurrence avec Hermès non contrôlable"; return; }
+  local actifs
+  if ! actifs="$(paseo ls -g --label harness-orchestre=hermes --json 2>/dev/null | jq -r '[.[] | select(.status != "closed")] | length' 2>/dev/null)" \
+     || ! [[ "$actifs" =~ ^[0-9]+$ ]]; then
+    echec "liste des agents Paseo illisible : concurrence avec Hermès non contrôlable"; return
+  fi
+  if [ "$actifs" -eq 0 ]; then ok "aucune orchestration Hermès active (label harness-orchestre=hermes)"
+  else echec "$actifs agent(s) lancés par Hermès sont encore ouverts : ne pas entrer en concurrence sur le même périmètre"; fi
+}

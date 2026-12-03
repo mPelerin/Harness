@@ -8,12 +8,14 @@
 #   paseo-combine.sh --depot DOSSIER --base preprod --branche A --branche B [--branche C ...]
 #       [--verif "python3 -m unittest" --dossier-verif code]
 #       [--dans DOSSIER_PARENT]              (le clone jetable y est créé ; $TMPDIR ou /tmp par défaut)
+#       [--demande-explicite]                (mode autonome : l'utilisateur a demandé paseo-execution)
 #
 # Contrôles : conflit deux à deux (git merge-tree), fusion de toutes les branches sans commit puis tests,
 # fusion en squash l'une après l'autre puis tests, dépôt réel inchangé (références et git status).
 # Un essai d'intégration entre fonctions des tickets reste à écrire à la main dans le clone conservé.
 #
-# Codes de sortie : 0 tout est bon, 1 au moins un ECHEC, 2 usage ou paramètre invalide.
+# Codes de sortie : 0 tout est bon, 1 au moins un ECHEC, 2 usage ou paramètre invalide,
+# 3 orchestration interdite dans ce contexte (session déléguée ou indéterminée).
 
 set -uo pipefail
 DIR_SCRIPT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -21,7 +23,7 @@ DIR_SCRIPT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "$DIR_SCRIPT/paseo-lib.sh"
 refuser_root
 
-depot=""; base=""; verif=""; dossier_verif=""; parent="${TMPDIR:-/tmp}"; branches=()
+explicite=0; depot=""; base=""; verif=""; dossier_verif=""; parent="${TMPDIR:-/tmp}"; branches=()
 
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -31,12 +33,14 @@ while [ $# -gt 0 ]; do
     --verif) [ $# -ge 2 ] || usage_et_sortie; verif="$2"; shift 2 ;;
     --dossier-verif) [ $# -ge 2 ] || usage_et_sortie; dossier_verif="$2"; shift 2 ;;
     --dans) [ $# -ge 2 ] || usage_et_sortie; parent="$2"; shift 2 ;;
+    --demande-explicite) explicite=1; shift ;;
     -h|--help) usage_et_sortie ;;
     *) die "option inconnue : $1" ;;
   esac
 done
 
 [ -n "$depot" ] && [ -n "$base" ] || usage_et_sortie
+exiger_orchestration "$explicite"
 [ "${#branches[@]}" -ge 2 ] || die "au moins deux --branche sont nécessaires"
 valider_dossier "--depot" "$depot"
 valider_dossier "--dans" "$parent"
