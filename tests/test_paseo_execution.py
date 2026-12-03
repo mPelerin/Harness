@@ -635,6 +635,144 @@ class TestDisponibilite(unittest.TestCase):
         self.assertIn("enabled", ligne[0])
 
 
+class TestInstallationCrochet(unittest.TestCase):
+    """paseo-installer-crochet.sh : pose le crochet dans des réglages jetables, sans rien perdre."""
+
+    SCRIPT = SCRIPTS / "paseo-installer-crochet.sh"
+    EXISTANT = {
+        "model": "sonnet",
+        "enabledPlugins": {"a@b": True},
+        "hooks": {
+            "Stop": [{"matcher": "", "hooks": [{"type": "command", "command": "echo stop", "timeout": 10}]}],
+            "PreToolUse": [{"matcher": "Edit", "hooks": [{"type": "command", "command": "echo avant-edit"}]}],
+        },
+    }
+
+    def setUp(self):
+        self.dossier = Path(tempfile.mkdtemp(prefix="crochet-test-", dir="/tmp"))
+        self.addCleanup(shutil.rmtree, self.dossier, True)
+        self.fichier = self.dossier / "settings.json"
+
+    def ecrire(self, donnees):
+        self.fichier.write_text(json.dumps(donnees, indent=2), encoding="utf-8")
+        self.fichier.chmod(0o600)
+
+    def lancer(self, *args):
+        return subprocess.run(["bash", str(self.SCRIPT), "--settings", str(self.fichier), *args],
+                              capture_output=True, text=True)
+
+    def lire(self):
+        return json.loads(self.fichier.read_text(encoding="utf-8"))
+
+    def sauvegardes(self):
+        return sorted(self.dossier.glob("settings.json.bak.*"))
+
+    def crochets_notres(self, donnees):
+        return [g for g in donnees["hooks"]["PreToolUse"]
+                if any("paseo-contexte.sh --hook-claude" in h["command"] for h in g["hooks"])]
+
+    def test_ajoute_le_crochet_et_garde_le_reste(self):
+        self.ecrire(self.EXISTANT)
+        r = self.lancer()
+        self.assertEqual(r.returncode, 0, r.stderr)
+        apres = self.lire()
+        self.assertEqual({k: v for k, v in apres.items() if k != "hooks"},
+                         {k: v for k, v in self.EXISTANT.items() if k != "hooks"})
+        self.assertEqual(apres["hooks"]["Stop"], self.EXISTANT["hooks"]["Stop"])
+        self.assertEqual(apres["hooks"]["PreToolUse"][0], self.EXISTANT["hooks"]["PreToolUse"][0])
+        notres = self.crochets_notres(apres)
+        self.assertEqual(len(notres), 1)
+        self.assertEqual(notres[0]["matcher"], "Bash|mcp__paseo__.*")
+        self.assertIn(str(SCRIPTS / "paseo-contexte.sh"), notres[0]["hooks"][0]["command"])
+        self.assertEqual(len(self.sauvegardes()), 1)
+        self.assertEqual(json.loads(self.sauvegardes()[0].read_text(encoding="utf-8")), self.EXISTANT)
+        self.assertEqual(self.fichier.stat().st_mode & 0o777, 0o600)
+
+    def test_relance_sans_doublon_ni_nouvelle_sauvegarde(self):
+        self.ecrire(self.EXISTANT)
+        self.assertEqual(self.lancer().returncode, 0)
+        premier = self.fichier.read_text(encoding="utf-8")
+        r = self.lancer()
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("déjà installé", r.stdout)
+        self.assertEqual(self.fichier.read_text(encoding="utf-8"), premier)
+        self.assertEqual(len(self.sauvegardes()), 1)
+
+    def test_un_ancien_chemin_est_remplace_sans_doublon(self):
+        ancien = dict(self.EXISTANT)
+        ancien["hooks"] = {"PreToolUse": [{"matcher": "Bash", "hooks": [
+            {"type": "command", "command": "bash /ancien/chemin/paseo-contexte.sh --hook-claude"}]}]}
+        self.ecrire(ancien)
+        self.assertEqual(self.lancer().returncode, 0)
+        notres = self.crochets_notres(self.lire())
+        self.assertEqual(len(notres), 1)
+        self.assertNotIn("/ancien/chemin", notres[0]["hooks"][0]["command"])
+
+    def test_essai_n_ecrit_rien(self):
+        self.ecrire(self.EXISTANT)
+        avant = self.fichier.read_text(encoding="utf-8")
+        r = self.lancer("--essai")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(self.fichier.read_text(encoding="utf-8"), avant)
+        self.assertEqual(self.sauvegardes(), [])
+
+    def test_retirer_ne_retire_que_le_notre(self):
+        self.ecrire(self.EXISTANT)
+        self.assertEqual(self.lancer().returncode, 0)
+        self.assertEqual(self.lancer("--retirer").returncode, 0)
+        self.assertEqual(self.lire(), self.EXISTANT)
+
+    def test_fichier_illisible_refuse_sans_rien_changer(self):
+        self.fichier.write_text("{ pas du json", encoding="utf-8")
+        r = self.lancer()
+        self.assertEqual(r.returncode, 2)
+        self.assertEqual(self.fichier.read_text(encoding="utf-8"), "{ pas du json")
+        self.assertEqual(self.sauvegardes(), [])
+
+    def test_fichier_absent_est_cree_en_600(self):
+        r = self.lancer()
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(len(self.crochets_notres(self.lire())), 1)
+        self.assertEqual(self.fichier.stat().st_mode & 0o777, 0o600)
+
+    def test_contexte_explicite_et_chemins_refuses(self):
+        self.ecrire(self.EXISTANT)
+        autre = self.dossier / "moteur" / "paseo-contexte.sh"
+        autre.parent.mkdir()
+        autre.write_text("#!/usr/bin/env bash\n", encoding="utf-8")
+        self.assertEqual(self.lancer("--contexte", str(autre)).returncode, 0)
+        self.assertIn(str(autre), self.crochets_notres(self.lire())[0]["hooks"][0]["command"])
+        avant = self.fichier.read_text(encoding="utf-8")
+        espace = self.dossier / "avec espace" / "paseo-contexte.sh"
+        espace.parent.mkdir()
+        espace.write_text("#!/usr/bin/env bash\n", encoding="utf-8")
+        for refuse in (str(espace), "relatif/paseo-contexte.sh", str(self.dossier / "absent.sh")):
+            with self.subTest(contexte=refuse):
+                self.assertEqual(self.lancer("--contexte", refuse).returncode, 2)
+        self.assertEqual(self.fichier.read_text(encoding="utf-8"), avant)
+
+    def test_root_sans_settings_refuse(self):
+        if os.geteuid() != 0:
+            self.skipTest("le refus ne concerne que root")
+        r = subprocess.run(["bash", str(self.SCRIPT)], capture_output=True, text=True)
+        self.assertEqual(r.returncode, 2)
+
+    def test_le_crochet_pose_bloque_et_laisse_passer(self):
+        """La commande posée lance le vrai crochet : un agent délégué est bloqué, une consultation passe."""
+        self.ecrire(self.EXISTANT)
+        self.assertEqual(self.lancer().returncode, 0)
+        commande = self.crochets_notres(self.lire())[0]["hooks"][0]["command"]
+        env = {"PATH": os.environ["PATH"], "HOME": "/tmp", "PASEO_AGENT_ID": "x"}
+        for outil, entree, attendu in (
+            ("Bash", {"command": "paseo run x"}, 2), ("Bash", {"command": "paseo ls"}, 0),
+            ("mcp__paseo__create_agent", {}, 2), ("mcp__paseo__list_agents", {}, 0),
+        ):
+            with self.subTest(outil=outil, entree=entree):
+                r = subprocess.run(commande.split(), input=json.dumps({"tool_name": outil, "tool_input": entree}),
+                                   capture_output=True, text=True, env=env)
+                self.assertEqual(r.returncode, attendu, r.stderr)
+
+
 class TestMissionLectureSeule(unittest.TestCase):
     """La recette de mission courte en lecture seule est reliée au skill et ne cite que ce qui existe."""
 
