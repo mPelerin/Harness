@@ -1,6 +1,7 @@
 import json
 import os
 from pathlib import Path
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -423,6 +424,37 @@ class AssociationTest(NoteJetable):
         self.assertFalse(self.lier()["ecrit"])
         self.assertEqual(self.note.read_text(encoding="utf-8").count("fil-1"), 1)
         self.assertEqual(os.listdir(self.note.parent), ["Alpha.md"])
+
+
+class LigneDeCommandeTest(NoteJetable):
+    def lancer(self, *arguments, code=0):
+        outil = Path(__file__).resolve().parents[1] / "scripts/vault/vault_projets.py"
+        resultat = subprocess.run(
+            [sys.executable, "-B", str(outil), "metadonnees", "--autorite", str(self.autorite), *arguments],
+            env={**os.environ, "VAULT_PROJETS": str(self.dehors), "HARNESS_CONF": str(self.dehors / "absent.conf")},
+            text=True, capture_output=True)
+        self.assertEqual(resultat.returncode, code, resultat.stdout + resultat.stderr)
+        return json.loads(resultat.stdout) if code == 0 else resultat.stderr
+
+    def test_parcours_complet(self):
+        ident = self.lancer("initialiser", "Alpha", "--role", "initialisation")["harness_id"]
+        empreinte = self.lancer("lire", "Alpha")["empreinte"]
+        self.lancer("qualifier", "Alpha", "--role", "qualification", "--empreinte", empreinte,
+                    "--valeurs", '{"harness_niveau": "light"}')
+        self.assertIn("Conflit", self.lancer(
+            "qualifier", "Alpha", "--role", "qualification", "--empreinte", empreinte,
+            "--valeurs", '{"harness_niveau": "advanced"}', code=3))
+        self.lancer("lier", "Alpha", "--role", "association", "--fil", "fil-1", "--id", ident,
+                    "--racine", str(self.coffre / "Alpha"))
+        self.assertEqual(self.lancer("lire", "Alpha")["metadonnees"]["harness_fils"], ["fil-1"])
+
+    def test_refus_sans_trace_technique(self):
+        for arguments in (("initialiser", "Alpha", "--role", "qualification"), ("lire", "../dehors"),
+                          ("qualifier", "Alpha", "--role", "qualification", "--valeurs", "pas du json"),
+                          ("qualifier", "Alpha", "--role", "qualification", "--valeurs", "[1]")):
+            erreur = self.lancer(*arguments, code=2)
+            self.assertTrue(erreur.startswith("Refus"), erreur)
+            self.assertNotIn("Traceback", erreur)
 
 
 if __name__ == "__main__":

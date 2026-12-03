@@ -1,10 +1,9 @@
-#!/usr/bin/env python3
 """Métadonnées harness_* d'un projet, dans le frontmatter de sa note Obsidian.
 
 La note synchronisée est la source de vérité. Les droits viennent d'un fichier hors du coffre,
 <DOSSIER_AUTORITE>/autorisations.json. Contrat et limites : docs/obsidian-metadonnees.md.
 """
-import contextlib, hashlib, json, os, re, stat, types, unicodedata, uuid
+import contextlib, hashlib, json, os, re, stat, sys, types, unicodedata, uuid
 from pathlib import Path
 
 FICHIER_AUTORITE = "autorisations.json"
@@ -501,3 +500,45 @@ def lier(autorite, projet, fil, harness_id, racine, role, empreinte=None):
             return {"ecrit": False}
         note.ecrire(ecrire_entete(note.texte, {"harness_fils": [*fils, fil]}))
         return {"ecrit": True}
+
+
+# ---------- ligne de commande : vault_projets.py metadonnees ----------
+
+def ajouter_commandes(analyseur):
+    analyseur.add_argument("--autorite", required=True, help="dossier de autorisations.json, hors du coffre")
+    actions = analyseur.add_subparsers(dest="action", required=True)
+    for nom in ("lire", "initialiser", "qualifier", "lier"):
+        action = actions.add_parser(nom)
+        action.add_argument("projet", help="racine du projet, relative au coffre, telle que dans l'autorité")
+        if nom != "lire":
+            action.add_argument("--role", required=True)
+            action.add_argument("--empreinte", help="empreinte rendue par lire")
+        if nom == "qualifier":
+            action.add_argument("--valeurs", required=True, help="objet JSON des clés harness_ à écrire")
+        if nom == "lier":
+            action.add_argument("--fil", required=True)
+            action.add_argument("--id", required=True, help="harness_id annoncé par le fil")
+            action.add_argument("--racine", required=True, help="chemin absolu de la racine du fil")
+    analyseur.set_defaults(f=executer)
+
+
+def executer(a):
+    try:
+        if a.action == "lire":
+            resultat = lire(a.autorite, a.projet)
+        elif a.action == "initialiser":
+            resultat = initialiser(a.autorite, a.projet, a.role, a.empreinte)
+        elif a.action == "qualifier":
+            valeurs = json.loads(a.valeurs)
+            if not isinstance(valeurs, dict):
+                raise Refus("--valeurs attend un objet JSON")
+            resultat = qualifier(a.autorite, a.projet, valeurs, a.role, a.empreinte)
+        else:
+            resultat = lier(a.autorite, a.projet, a.fil, a.id, a.racine, a.role, a.empreinte)
+    except Conflit as erreur:
+        print(f"Conflit : {erreur}", file=sys.stderr)
+        sys.exit(3)
+    except (Refus, OSError, ValueError) as erreur:
+        print(f"Refus : {erreur}", file=sys.stderr)
+        sys.exit(2)
+    print(json.dumps(resultat, ensure_ascii=False))

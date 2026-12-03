@@ -7,6 +7,7 @@
   completer NOM --mettre-a-jour-profils      ajoute aussi les métadonnées manquantes aux agent.md existants
   recap                  régénère le récap de chaque projet et le tableau de bord, depuis GitHub
   verifier [DOSSIER]     liens cassés, propriétés manquantes, noms en double, texte en double
+  metadonnees            métadonnées harness_ d'une note projet (docs/obsidian-metadonnees.md)
 
 La structure d'un projet vit dans structure.py, seul endroit à modifier.
 """
@@ -15,6 +16,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
 from structure import SECTIONS, MODELES_NOTES  # noqa: E402
+import metadonnees  # noqa: E402
 
 def lire_conf(cle, conf=None):
     """Valeur de harness.conf (instance), sans exécuter le fichier. Vide si absente."""
@@ -702,5 +704,6 @@ if __name__ == "__main__":
                    help="ajouter les métadonnées manquantes aux agent.md existants de ce projet")
     sp.add_parser("recap").set_defaults(f=cmd_recap)
     v = sp.add_parser("verifier"); v.add_argument("dossier", nargs="?"); v.set_defaults(f=cmd_verifier)
+    metadonnees.ajouter_commandes(sp.add_parser("metadonnees"))
     a = ap.parse_args()
     a.f(a)
