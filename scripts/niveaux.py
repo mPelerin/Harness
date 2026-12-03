@@ -19,7 +19,6 @@ RACINE = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(RACINE / "scripts/vault"))
 from vault_projets import lire_fm  # noqa: E402
 
-MOBILES = ("aucun", "responsive", "pwa", "natif", "a-qualifier")
 CLES = ("harness_niveau", "harness_risques", "harness_techno", "harness_mobile", "harness_incubation")
 
 
@@ -107,7 +106,8 @@ def valeur(cle, brut, suite):
         if simple.lower() not in ("true", "false"):
             raise Illisible(f"{cle} : \"{simple}\" n'est ni true ni false.")
         return simple.lower() == "true"
-    admises = {"harness_niveau": donnees("niveaux.toml")["ordre"], "harness_mobile": MOBILES}.get(cle)
+    niveaux = donnees("niveaux.toml")
+    admises = {"harness_niveau": niveaux["ordre"], "harness_mobile": list(niveaux["mobile"])}.get(cle)
     if admises and simple not in admises:
         raise Illisible(f"{cle} : \"{simple}\" inconnu. Valeurs : {', '.join(admises)}.")
     return simple
@@ -131,7 +131,7 @@ def resoudre(meta):
     socle = donnees("socle.toml")
     declare = meta.get("harness_niveau") or "standard"
     incubation = meta.get("harness_incubation") or False
-    applique = "light" if incubation else declare
+    applique = niveaux["incubation"]["niveau_applique"] if incubation else declare
     niveau = niveaux["niveaux"][applique]
     controles = [{"ou": c["ou"], "texte": c["texte"], "origine": "socle"} for c in socle["controle"]]
     controles += [{**c, "origine": f"niveau:{applique}"} for c in niveau.get("controle", [])]
@@ -142,14 +142,19 @@ def resoudre(meta):
             controles += [{**c, "origine": f"risque:{nom}"} for c in modules[nom]["controle"]]
     alertes = [f"module de risque inconnu : \"{r}\". Ses contrôles ne sont pas appliqués. "
                f"Modules connus : {', '.join(modules)}." for r in risques if r not in modules]
-    ajouts_angles = [m["revue_angles"] for m in actifs]
+    mobile = meta.get("harness_mobile") or ""
+    qualification = niveaux["mobile"].get(mobile, {})
+    controles += [{**c, "origine": f"mobile:{mobile}"} for c in qualification.get("controle", [])]
+    if incubation:
+        controles += [{**c, "origine": "incubation"} for c in niveaux["incubation"]["controle"]]
+    ajouts_angles = [m["revue_angles"] for m in actifs] + [qualification.get("revue_angles", [])]
     ajouts_documents = [m["documents"] for m in actifs]
     documents = niveau["documents"]
     return {
         "niveau": declare, "niveau_renseigne": bool(meta.get("harness_niveau")),
         "niveau_applique": applique, "incubation": incubation,
         "risques": risques,
-        "techno": meta.get("harness_techno") or "", "mobile": meta.get("harness_mobile") or "",
+        "techno": meta.get("harness_techno") or "", "mobile": mobile,
         "portes": socle["portes"],
         "revue": {"angles": sorted(union(niveau["revue_angles"], *ajouts_angles)),
                   "angles_sans_logique": sorted(union(niveau["revue_angles_sans_logique"], *ajouts_angles)),

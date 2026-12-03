@@ -183,5 +183,36 @@ class ModulesTest(ProjetJetable):
         self.assertIn("risque:paiement", {c["origine"] for c in r["controles"]})
 
 
+class MobileEtIncubationTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        import niveaux
+        cls.resoudre = staticmethod(niveaux.resoudre)
+
+    def mobile(self, valeur):
+        r = self.resoudre({"harness_mobile": valeur} if valeur else {})
+        return [c for c in r["controles"] if c["origine"] == f"mobile:{valeur}"], r
+
+    def test_chaque_qualification_mobile(self):
+        qualifications = donnees("niveaux.toml")["mobile"]
+        self.assertEqual(list(qualifications), ["aucun", "responsive", "pwa", "natif", "a-qualifier"])
+        for valeur in ("", "aucun"):
+            self.assertEqual(self.mobile(valeur)[0], [], valeur)
+        for valeur in ("responsive", "pwa", "natif"):
+            controles, r = self.mobile(valeur)
+            self.assertIn("porte-2", {c["ou"] for c in controles}, valeur)
+            self.assertIn(8, r["revue"]["angles"])
+        self.assertEqual([c["ou"] for c in self.mobile("a-qualifier")[0]], ["cadrage"])
+
+    def test_incubation_allege_sans_toucher_au_socle_ni_aux_modules(self):
+        r = self.resoudre({"harness_niveau": "advanced", "harness_incubation": True, "harness_risques": ["paiement"]})
+        light = self.resoudre({"harness_niveau": "light", "harness_risques": ["paiement"]})
+        self.assertEqual((r["niveau"], r["niveau_applique"]), ("advanced", "light"))
+        for cle in ("portes", "revue", "documents", "documents_remplis", "prevol_strict"):
+            self.assertEqual(r[cle], light[cle], cle)
+        origines = {c["origine"] for c in r["controles"]}
+        self.assertEqual(origines, {"socle", "risque:paiement", "incubation"})
+
+
 if __name__ == "__main__":
     unittest.main()

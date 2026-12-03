@@ -50,3 +50,49 @@ texte = "La preuve cite l'état de chaque étape de la CI. Une CI non lancée re
 [[niveaux.advanced.controle]]
 ou = "pre-vol"
 texte = "pre-vol --strict avant tout lot, même en local."
+
+# ---------- incubation (harness_incubation: true) ----------
+# Les exigences appliquées sont celles du niveau cité, quel que soit le niveau déclaré.
+# Le socle et les modules de risque restent entiers. On en sort par la commande "monter".
+[incubation]
+niveau_applique = "light"
+controle = [
+  { ou = "cadrage", texte = "Projet en incubation, exigences allégées. Le passage à un niveau se fait par la commande niveaux.py monter, sur votre demande." },
+]
+
+# ---------- qualification mobile (harness_mobile) ----------
+# Une clé absente n'ajoute rien. Elle ne remplace pas le module de risque "mobile", qui reste un choix à part.
+
+[mobile.aucun]
+sens = "Pas d'usage sur téléphone."
+revue_angles = []
+controle = []
+
+[mobile.responsive]
+sens = "Un site ou une appli web qui s'adapte à la largeur du téléphone."
+revue_angles = [8]
+controle = [
+  { ou = "porte-2", texte = "Les étapes Écran sont aussi déroulées en largeur téléphone (390 pixels)." },
+]
+
+[mobile.pwa]
+sens = "Une appli web installable sur l'écran d'accueil."
+revue_angles = [8]
+controle = [
+  { ou = "porte-2", texte = "Les étapes Écran sont déroulées sur téléphone, installation comprise, puis sans réseau." },
+]
+
+[mobile.natif]
+sens = "Une application installée depuis un magasin ou un fichier."
+revue_angles = [8]
+controle = [
+  { ou = "porte-2", texte = "Les étapes Écran sont déroulées sur un appareil réel." },
+  { ou = "verifier", texte = "Ce qui demande un appareil reste \"non vérifié\" tant que personne ne l'a essayé." },
+]
+
+[mobile.a-qualifier]
+sens = "La question n'est pas tranchée."
+revue_angles = []
+controle = [
+  { ou = "cadrage", texte = "Choisir avant la porte 1 entre aucun, responsive, pwa et natif." },
+]
