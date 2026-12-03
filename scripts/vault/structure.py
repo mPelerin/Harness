@@ -10,6 +10,8 @@ Teresa Torres (arbre opportunités-solutions), cartographie des hypothèses (Str
 SECTIONS = [
     {
         "dossier": "01 Discovery",
+        "phase": "discovery",
+        "agent_phase": "product-manager",
         "sujet": "Comprendre le problème avant de choisir une solution.",
         "profil_phase": """# Discovery · Responsable produit
 
@@ -176,6 +178,8 @@ qu'elle rencontre et ce qu'elle fait déjà pour la contourner.
     },
     {
         "dossier": "02 Cadrage",
+        "phase": "cadrage",
+        "agent_phase": "cpo",
         "profil_phase": """# Cadrage · Responsable de la stratégie produit
 
 ## Mission
@@ -342,6 +346,8 @@ C'est fini quand :
     },
     {
         "dossier": "03 Design",
+        "phase": "design",
+        "agent_phase": "ux-designer",
         "profil_phase": """# Design · Spécialiste de l'expérience utilisateur
 
 ## Mission
@@ -500,6 +506,8 @@ tester. Aidez l'utilisateur à décider des comportements et de l'identité visu
     },
     {
         "dossier": "04 Conception",
+        "phase": "conception",
+        "agent_phase": "technical-architect",
         "profil_phase": """# Conception · Architecte technique
 
 ## Mission
