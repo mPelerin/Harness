@@ -362,6 +362,22 @@ class ConflitsEtRepriseTest(NoteJetable):
         self.assertTrue(autre.exists())
 
 
+class DroitsDuFichierTest(NoteJetable):
+    @unittest.skipUnless(hasattr(os, "setxattr"), "attributs étendus propres à Linux")
+    def test_le_remplacement_garde_le_mode_et_les_attributs_etendus(self):
+        self.note.chmod(0o640)
+        os.setxattr(self.note, "user.essai", b"1")
+        self.init()
+        self.assertEqual(os.stat(self.note).st_mode & 0o777, 0o640)
+        self.assertEqual(os.getxattr(self.note, "user.essai"), b"1")
+
+    def test_une_note_creee_suit_le_masque_habituel(self):
+        self.addCleanup(os.umask, os.umask(0o002))
+        self.note.unlink()
+        self.init()
+        self.assertEqual(os.stat(self.note).st_mode & 0o777, 0o664)
+
+
 class AssociationTest(NoteJetable):
     def setUp(self):
         super().setUp()

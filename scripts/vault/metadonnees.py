@@ -308,16 +308,29 @@ def _refuser_conflits(fd, nom):
         raise Conflit(f"fichier de conflit de synchronisation à résoudre d'abord : {', '.join(trouves)}")
 
 
+def _copier_droits(fd, nom, vers):
+    """Reporte sur le remplaçant le mode, les listes de droits (ACL) et les attributs de l'original."""
+    origine = os.open(nom, os.O_RDONLY | os.O_NOFOLLOW, dir_fd=fd)
+    try:
+        os.fchmod(vers, stat.S_IMODE(os.fstat(origine).st_mode))
+        for attribut in os.listxattr(origine) if hasattr(os, "listxattr") else ():
+            if attribut == "system.posix_acl_access" or attribut.startswith("user."):
+                os.setxattr(vers, attribut, os.getxattr(origine, attribut))
+    finally:
+        os.close(origine)
+
+
 def _ecrire_atomique(fd, nom, nouveau, ancien):
     """Remplace `nom` d'un seul coup, seulement s'il contient encore `ancien` (None : n'existe pas)."""
     temporaire = TEMPORAIRE.format(nom) + uuid.uuid4().hex
-    mode = 0o644 if ancien is None else stat.S_IMODE(os.stat(nom, dir_fd=fd, follow_symlinks=False).st_mode)
-    ouvert = os.open(temporaire, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600, dir_fd=fd)
+    # un fichier neuf suit le masque et les droits par défaut du dossier, comme toute autre note
+    ouvert = os.open(temporaire, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o666 if ancien is None else 0o600, dir_fd=fd)
     try:
         with open(ouvert, "wb") as flux:
             flux.write(nouveau)
             flux.flush()
-            os.fchmod(flux.fileno(), mode)
+            if ancien is not None:
+                _copier_droits(fd, nom, flux.fileno())
             os.fsync(flux.fileno())
         _refuser_conflits(fd, nom)
         # shortcut: la synchro ne prend pas notre verrou ; il reste un instant entre cette relecture et le
