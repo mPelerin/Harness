@@ -208,6 +208,16 @@ def classer(donnees):
             return "erreur"
     except ValueError:
         return "erreur"
+    for c in liste:
+        if not c or os.path.basename(c[0]) != "paseo" or not any(x in ("run", "send") for x in c[1:]):
+            continue
+        for i, mot in enumerate(c):
+            cle, sep, valeur = mot.partition("=")
+            if cle in ("--model", "--provider", "--mode"):
+                valeur = valeur if sep else (c[i + 1] if i + 1 < len(c) else "")
+                v = valeur.lower().replace("_", "-").replace(" ", "-")
+                if (cle in ("--model", "--provider") and any(x in v for x in ("opus", "astra"))) or (cle == "--mode" and ("bypass" in v or "full-access" in v)):
+                    return "erreur"
     classes = [classe_paseo(c[1:]) for c in liste if c and os.path.basename(c[0]) == "paseo"]
     return max(classes, key=RANG.get, default="lecture")
 
