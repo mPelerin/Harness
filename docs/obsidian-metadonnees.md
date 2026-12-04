@@ -104,6 +104,8 @@ Si la relance annonce un conflit à cause de `--empreinte`, l'écriture avait pe
 
 ## Limites connues
 
+Écart avec la V2, constaté le 4 décembre 2026 : le module ne connaît aucun dossier d'incubation. La V2 demande que la qualification puisse écrire dans le seul dossier qui lui est attribué sous `_Harness/Onboarding`, puis que l'initialisation puisse créer le dossier du projet et y transférer l'incubation. Ici, `harness_incubation` est une simple valeur vrai ou faux. La qualification écrit des clés dans la note d'un projet déjà initialisé, et aucun transfert n'existe.
+
 Le rôle est choisi par le lanceur et le module ne l'authentifie pas. Voir "Un fichier d'autorité par rôle".
 
 Un commentaire en fin de ligne sur une propriété `harness_` que le module modifie est perdu. Il en va de même d'un commentaire placé à l'intérieur d'une liste réécrite.
