@@ -98,7 +98,11 @@ de risque, la technologie, le mobile et l'incubation. Elle fait foi, pas la copi
 worktree (sans vault accessible : `PROJET="$BASE"`). La lire par le résolveur :
 
 ```bash
-HARNESS=$(dirname "$(dirname "$(readlink -f "${CLAUDE_CONFIG_DIR:-$HOME/.claude}/skills/projet")")")
+HARNESS=""   # le moteur : là où installer.sh a relié ce skill, quel que soit l'agent
+for d in "${CLAUDE_CONFIG_DIR:-}" "${OPENCODE_CONFIG_DIR:-}" "$HOME/.claude" "$HOME/.config/opencode"; do
+  if [ -n "$d" ] && [ -f "$d/skills/projet/SKILL.md" ]; then HARNESS=$(dirname "$(dirname "$(readlink -f "$d/skills/projet")")"); break; fi
+done
+: "${HARNESS:?harness introuvable, relancez installer.sh}"
 python3 "$HARNESS/scripts/niveaux.py" resoudre "$PROJET"
 ```
 
@@ -117,7 +121,11 @@ l'utilisateur. Aucune ne vaut un go ni ne donne un droit.
 
 3. **Créer le classeur avec le générateur du moteur**, qui suit `scripts/vault/structure.py` :
    ```bash
-   HARNESS=$(dirname "$(dirname "$(readlink -f "${CLAUDE_CONFIG_DIR:-$HOME/.claude}/skills/projet")")")
+   HARNESS=""   # même recherche qu'en R7
+   for d in "${CLAUDE_CONFIG_DIR:-}" "${OPENCODE_CONFIG_DIR:-}" "$HOME/.claude" "$HOME/.config/opencode"; do
+     if [ -n "$d" ] && [ -f "$d/skills/projet/SKILL.md" ]; then HARNESS=$(dirname "$(dirname "$(readlink -f "$d/skills/projet")")"); break; fi
+   done
+   : "${HARNESS:?harness introuvable, relancez installer.sh}"
    VAULT_PROJETS="$VAULT" python3 "$HARNESS/scripts/vault/vault_projets.py" nouveau "$NOM"
    ```
    Générateur absent : copier le modèle et renommer, à la main.
