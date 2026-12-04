@@ -163,6 +163,13 @@ test('fil sans session et sujet non vides : même refus aux trois outils, aucune
   assert.equal(traces.some((t) => t.evenement === 'mission_ouverte'), false);
 });
 
+test('la limite du brief compte les caractères, un emoji vaut un', async () => {
+  const { ouvrir, hermes } = pont();
+  assert.equal((await ouvrir({ cible, brief: '\u{1F600}'.repeat(500) })).isError, undefined);
+  refus(await ouvrir({ cible, brief: '\u{1F600}'.repeat(501) }), 'ENTREE_INVALIDE');
+  assert.equal(hermes.executions.size, 1);
+});
+
 test('implémentation réelle : refus faute de preuve, zéro requête réseau', async (t) => {
   let requetes = 0;
   const serveur = createServer((_, reponse) => { requetes += 1; reponse.end('{}'); });

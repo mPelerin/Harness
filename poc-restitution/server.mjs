@@ -67,8 +67,10 @@ const refus = (code) => ({
 // Couvre les seuls mots-clés JSON Schema employés par les entrées ci-dessus.
 function conforme(regle, valeur) {
   if (regle.type === 'string') {
-    return typeof valeur === 'string' && valeur.length >= regle.minLength
-      && valeur.length <= regle.maxLength
+    if (typeof valeur !== 'string') return false;
+    // JSON Schema compte des caractères : un emoji en vaut un, pas deux unités UTF-16.
+    const longueur = [...valeur].length;
+    return longueur >= regle.minLength && longueur <= regle.maxLength
       && (!regle.pattern || new RegExp(regle.pattern).test(valeur));
   }
   return valeur !== null && typeof valeur === 'object' && !Array.isArray(valeur)
