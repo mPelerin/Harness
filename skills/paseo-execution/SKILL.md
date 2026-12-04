@@ -99,11 +99,12 @@ l'orchestrateur arbitre ensuite et conserve les blocages regroupés.
 8. **Validation humaine.** Rendre le bilan et s'arrêter à la porte 2. Ne rien fusionner.
 
 ## Budget de suivi
-Développement : 8 minutes. Revue : 4 minutes par passage. Correction : 4 minutes. Mesurer chaque
-phase avec les outils existants. Utiliser `paseo wait` avec un délai borné confirmé par son aide locale,
-puis `paseo inspect` et `paseo logs` pour distinguer fin, permission et poursuite. Un délai de CLI n'est
-pas un arrêt de l'agent. Au dépassement, suspendre toute étape automatique et rendre un point d'étape
-avec l'état réel et le dernier SHA connu. Aucune prolongation sans validation humaine.
+Consulter `paseo-budget.py budget` selon le rôle et la complexité. Ces budgets déclenchent un point
+d'étape, pas un arrêt : continuer tant qu'un progrès est constaté. Le suivi des événements avec
+`paseo-budget.py surveiller` signale les erreurs et relances répétées. Enregistrer un événement
+`point-etape` avec `t` et `minutes_avant_point_etape` pour surveiller le temps ; un commit porte
+`sha` et un diff porte `cle`. Deux tentatives sur le même problème, puis arbitrage de l'orchestrateur.
+Utiliser `paseo wait` avec un délai borné, puis inspecter l'état ; un délai de CLI n'est pas un arrêt.
 
 ## Mission courte en lecture seule
 Inspection plus tests par un seul agent Codex, sans rien changer au dépôt : copie `git archive` dans `/tmp`,
