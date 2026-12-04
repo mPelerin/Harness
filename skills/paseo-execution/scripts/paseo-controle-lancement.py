@@ -38,7 +38,7 @@ def main():
             if a.thinking not in efforts[a.model]: return refuse('effort interdit')
         else:
             if a.model not in ('claude-sonnet-5-5','gpt-6.2-sol') or a.thinking != 'medium': return refuse('modèle ou effort de revue interdit')
-            if mode not in ({'plan', 'default'} if a.provider == 'claude' else {'auto', 'auto-review'}): return refuse('mode de revue interdit')
+            if mode not in ({'auto', 'plan', 'default'} if a.provider == 'claude' else {'auto', 'auto-review'}): return refuse('mode de revue interdit')
         if not a.catalogue: return refuse('catalogue absent : effort non vérifié')
         with open(a.catalogue, encoding='utf-8') as f: catalogue = json.load(f)
         models = catalogue if isinstance(catalogue, list) else catalogue.get('models') if isinstance(catalogue, dict) else None

@@ -3,11 +3,11 @@
 | Rôle | Modèle | Fournisseur Paseo | Effort | Mode conseillé | Restriction |
 | --- | --- | --- | --- | --- | --- |
 | dev, correction | claude-haiku-5-5 | claude | low, medium | auto | faible ou normale |
-| dev, correction | gpt-6.1-terra | codex | medium, high | auto-review ou défaut | high pour complexité haute |
+| dev, correction | gpt-6.1-terra | codex | medium, high | auto-review (toujours passer `--mode auto-review`) | high pour complexité haute |
 | dev, correction | claude-sonnet-5-5 | claude | medium | auto | urgence extrême autorisée explicitement |
-| dev, correction | gpt-6.2-sol | codex | medium | auto-review ou défaut | urgence extrême autorisée explicitement |
-| revue, re-revue | claude-sonnet-5-5 | claude | medium | plan ou default | lecture seule |
-| revue, re-revue | gpt-6.2-sol | codex | medium | auto ou auto-review | lecture seule |
+| dev, correction | gpt-6.2-sol | codex | medium | auto-review (toujours passer `--mode auto-review`) | urgence extrême autorisée explicitement |
+| revue, re-revue | claude-sonnet-5-5 | claude | medium | auto (`--mode auto`) | lecture seule |
+| revue, re-revue | gpt-6.2-sol | codex | medium | auto-review (`--mode auto-review`) | lecture seule |
 
 Opus et Astra sont interdits, ainsi que tout mode contenant bypass ou full access. Le catalogue
 `paseo provider models` doit confirmer le modèle et l'effort : sans catalogue, refus.

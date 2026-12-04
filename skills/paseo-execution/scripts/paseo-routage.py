@@ -119,7 +119,7 @@ def main():
             effort = ('low' if a.complexite == 'faible' else 'medium') if p == 'claude' else ('high' if a.complexite == 'haute' else 'medium')
             if urgence: effort = 'medium'
             independance = None
-        print(json.dumps({'fournisseur':p,'modele':model,'effort':effort,'mode_conseille':('plan' if review else 'auto') if p == 'claude' else 'auto-review','raison':'urgence extrême : aucun exécutant ordinaire éligible' if urgence else 'quota éligible et rôle compatible','independance_fournisseur':independance,'etat':state}, ensure_ascii=False)); return 0
+        print(json.dumps({'fournisseur':p,'modele':model,'effort':effort,'mode_conseille':'auto' if p == 'claude' else 'auto-review','raison':'urgence extrême : aucun exécutant ordinaire éligible' if urgence else 'quota éligible et rôle compatible','independance_fournisseur':independance,'etat':state}, ensure_ascii=False)); return 0
     except (OSError, ValueError, TypeError, json.JSONDecodeError) as exc:
         print(str(exc), file=sys.stderr); return 1
 

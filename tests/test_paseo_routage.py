@@ -208,7 +208,7 @@ class RegressionB1(Aides, unittest.TestCase):
 
     def test_complexite_modes_et_revue(self):
         self.assertEqual(self.lancement('claude','claude-haiku-5-5',extra=['--complexite','haute']).returncode,1)
-        self.assertEqual(self.lancement('claude','claude-sonnet-5-5',role='revue',mode='auto').returncode,1)
+        self.assertEqual(self.lancement('claude','claude-sonnet-5-5',role='revue',mode='auto').returncode,0)
         self.assertEqual(self.lancement('claude','claude-sonnet-5-5',role='re-revue',mode='plan').returncode,0)
         self.assertEqual(self.lancement('codex','gpt-6.2-sol',role='revue',mode='plan').returncode,1)
         for codeur,model in [('codex','claude-sonnet-5-5'),('claude','gpt-6.2-sol')]:
