@@ -125,10 +125,57 @@ def substitutions(texte):
         i += 1
 
 
+def sans_documents_litteraux(texte):
+    """Retire uniquement les corps de documents littéraux, sans les exécuter."""
+    lignes = texte.splitlines(keepends=True)
+    sortie, attentes, quote = [], [], None
+    for ligne in lignes:
+        if attentes:
+            delimiteur, tabulations = attentes[0]
+            contenu = ligne.rstrip("\r\n")
+            if (contenu.lstrip("\t") if tabulations else contenu) == delimiteur:
+                attentes.pop(0)
+            sortie.append("\n" if ligne.endswith("\n") else "")
+            continue
+        sortie.append(ligne)
+        i = 0
+        while i < len(ligne):
+            c = ligne[i]
+            if c == "\\" and quote != "'":
+                i += 2; continue
+            if quote:
+                if c == quote: quote = None
+                i += 1; continue
+            if c in "'\"":
+                quote = c; i += 1; continue
+            if ligne.startswith("<<", i) and not ligne.startswith("<<<", i):
+                j = i + 2
+                tabulations = ligne[j:j+1] == "-"
+                if tabulations: j += 1
+                while j < len(ligne) and ligne[j] in " \t": j += 1
+                debut = j
+                while j < len(ligne) and ligne[j] not in " \t\r\n;&|<>()":
+                    if ligne[j] in "'\"":
+                        fin = ligne.find(ligne[j], j + 1)
+                        if fin < 0: break
+                        j = fin + 1
+                    elif ligne[j] == "\\" and j + 1 < len(ligne): j += 2
+                    else: j += 1
+                try:
+                    mots = shlex.split(ligne[debut:j])
+                except ValueError:
+                    mots = []
+                if len(mots) == 1: attentes.append((mots[0], tabulations))
+                i = max(j, i + 2); continue
+            i += 1
+    return "".join(sortie)
+
+
 def commandes(texte, profondeur=0):
     """Découpe un texte de shell en commandes simples (listes de mots), sans rien exécuter."""
     if profondeur > 8:
         raise ValueError("imbrication trop profonde")
+    texte = sans_documents_litteraux(texte)
     texte = texte.replace("\\\n", "")   # continuation de ligne, comme le shell
     for interieur in substitutions(texte):
         yield from commandes(interieur, profondeur + 1)
