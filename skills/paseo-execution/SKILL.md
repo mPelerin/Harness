@@ -152,7 +152,7 @@ mention "aucun benchmark séquentiel". Les approbations humaines sont comptées 
 - Un second cycle de correction sans l'accord de l'utilisateur. Afficher un secret.
 - Un terminal par agent. Une seconde table de modèles.
 
-Les appels qui ne passent pas par un hôte ayant installé le crochet, notamment le terminal Hermès, ne sont pas filtrés ; seul `paseo-controle-lancement.py` avant lancement les couvre, par procédure du pilote, pas par contrainte technique.
+Les appels sans crochet installé ne sont pas filtrés ; le pilote applique `paseo-controle-lancement.py` avant lancement, par procédure, pas par contrainte technique.
 
 Le pilote applique le plafond de deux tickets simultanés : le routeur ne le contrôle pas. Avant chaque
 `paseo send` vers une session reprise, le pilote appelle aussi `paseo-controle-lancement.py lancement`
@@ -161,3 +161,5 @@ exécutant ordinaire n'est éligible, le routeur peut proposer Sonnet medium ; S
 inéligible tout en laissant Sol éligible, ce que le routeur actuel ne distingue pas. Le pilote transmet
 le même drapeau au contrôle et choisit la revue croisée selon le fournisseur du codeur.
 Le pilote donne une consigne de lecture seule pour la revue. Le contrôle vérifie le nom du mode demandé et Git vérifie l’état final du dépôt ; cela ne prouve ni l’absence d’écritures temporaires ni celle d’actions hors du dépôt.
+
+Le hook natif `pre_tool_call` du profil Hermès peut appeler `paseo-hook-hermes.py` pour couvrir son terminal, invisible au crochet Claude Code. Les appels sans hook, dont un autre shell ou un script lançant Paseo, restent hors couverture ; le rôle reste invisible dans la commande.

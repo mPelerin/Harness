@@ -108,4 +108,6 @@ délégué jetable qu'un lancement est refusé et qu'une consultation passe. Le 
 `site/*.html` du moteur garde des liens vers l'adresse du dépôt public sur GitHub. Présents avant ce lot, non
 modifiés : c'est l'adresse publique du dépôt lui-même, pas une donnée de l'instance.
 
-Les appels qui ne passent pas par un hôte ayant installé le crochet, notamment le terminal Hermès, ne sont pas filtrés ; seul `paseo-controle-lancement.py` avant lancement les couvre, par procédure du pilote, pas par contrainte technique.
+Les appels sans crochet installé ne sont pas filtrés ; le pilote applique `paseo-controle-lancement.py` avant lancement, par procédure, pas par contrainte technique.
+
+Le hook natif `pre_tool_call` du profil Hermès peut appeler `paseo-hook-hermes.py` pour couvrir son terminal, invisible au crochet Claude Code. Les appels sans hook, dont un autre shell ou un script lançant Paseo, restent hors couverture ; le rôle reste invisible dans la commande.
