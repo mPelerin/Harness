@@ -299,6 +299,36 @@ class QualificationTest(ProjetJetable):
         self.outil("monter", self.projet, "standard", code=1)
         self.assertEqual(arbre(self.projet), avant)
 
+    def test_cles_entre_guillemets_lues_et_jamais_doublees(self):
+        valeurs = {"harness_niveau": "advanced", "harness_risques": "[paiement]", "harness_techno": "nextjs",
+                   "harness_mobile": "pwa", "harness_incubation": "false"}
+        original = self.texte()
+        for ecriture in ('"{}":', "'{}':", '"{}" :', "{} :"):
+            self.note.write_text(original, encoding="utf-8")
+            self.metadonnees("".join(f"{ecriture.format(c)} {v}\n" for c, v in valeurs.items()))
+            r = self.resoudre()
+            self.assertEqual((r["niveau"], r["risques"], r["techno"], r["mobile"]),
+                             ("advanced", ["paiement"], "nextjs", "pwa"), ecriture)
+            avant = arbre(self.projet)
+            self.assertIn("déjà à jour", self.outil("qualifier", self.projet))
+            self.outil("qualifier", self.projet, "--niveau", "light", code=1)
+            self.assertEqual(arbre(self.projet), avant, ecriture)
+            self.outil("qualifier", self.projet, "--risque", "mobile")
+            for cle in valeurs:
+                self.assertEqual(self.texte().count(cle), 1, f"{ecriture} {cle}")
+
+    def test_cle_entre_guillemets_en_liste_sur_plusieurs_lignes(self):
+        self.metadonnees('"harness_risques":\n  - paiement\n')
+        self.outil("qualifier", self.projet, "--risque", "mobile")
+        self.assertEqual(self.resoudre()["risques"], ["paiement", "mobile"])
+        self.assertEqual(self.texte().count("harness_risques"), 1)
+
+    def test_meme_cle_avec_et_sans_guillemets_arrete(self):
+        self.metadonnees('harness_niveau: light\n"harness_niveau": advanced\n')
+        avant = arbre(self.projet)
+        self.assertIn("deux fois", self.outil("qualifier", self.projet, code=2))
+        self.assertEqual(arbre(self.projet), avant)
+
     def test_fins_de_ligne_windows_gardees(self):
         self.note.write_bytes(self.note.read_bytes().replace(b"\n", b"\r\n"))
         self.outil("qualifier", self.projet)

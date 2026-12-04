@@ -65,18 +65,20 @@ def blocs(lignes):
     trouves = {}
     i = 1
     while i < fin:
-        m = re.match(r"([A-Za-z_][\w-]*):(.*)$", lignes[i].rstrip("\r\n"))
+        # YAML admet la clé nue ou entre guillemets : les trois écritures désignent la même.
+        m = re.match(r"""(?:"([^"]*)"|'([^']*)'|([A-Za-z_][\w-]*))\s*:(.*)$""", lignes[i].rstrip("\r\n"))
         if not m:
             i += 1
             continue
+        cle = m[1] or m[2] or m[3] or ""
         j = i + 1
         while j < fin and re.match(r"\s|-(\s|$)|#", lignes[j]):
             j += 1
         while j > i + 1 and re.match(r"\s*(#.*)?$", lignes[j - 1].rstrip("\r\n")):
             j -= 1
-        if m[1] in trouves and m[1] in CLES:
-            raise Illisible(f"{m[1]} apparaît deux fois dans l'en-tête.")
-        trouves[m[1]] = (i, j, m[2].strip(), lignes[i + 1:j])
+        if cle in trouves and cle in CLES:
+            raise Illisible(f"{cle} apparaît deux fois dans l'en-tête.")
+        trouves[cle] = (i, j, m[4].strip(), lignes[i + 1:j])
         i = j
     return trouves, fin
 
