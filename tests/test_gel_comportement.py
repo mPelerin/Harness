@@ -71,7 +71,10 @@ class InstalleurActuelTest(unittest.TestCase):
         for commande, script in COMMANDES.items():
             self.assertEqual(os.readlink(self.accueil / ".local/bin" / commande), str(RACINE / "scripts" / script))
         self.assertIn(f"Bilan : {len(SKILLS) + len(COMMANDES) + 1} lien(s) à créer ou créés", sortie)
+        identite = lambda: (genere.stat().st_ino, genere.stat().st_mtime_ns)
+        premiere = identite()
         self.assertIn("Bilan : 0 lien(s) à créer ou créés", self.installer())
+        self.assertEqual(identite(), premiere, "la relance a réécrit AGENTS.md")
 
     def test_un_fichier_en_place_est_mis_de_cote(self):
         (self.accueil / ".claude/CLAUDE.md").write_text("ancien\n", encoding="utf-8")
