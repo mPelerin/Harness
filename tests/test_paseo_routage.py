@@ -8,8 +8,10 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 S = ROOT / 'skills/paseo-execution/scripts'
 
-def call(script, *args, data=None):
-    return subprocess.run([sys.executable, str(S / script), *args], input=json.dumps(data) if data is not None else None, text=True, capture_output=True)
+SANS_DONNEES = object()
+
+def call(script, *args, data=SANS_DONNEES):
+    return subprocess.run([sys.executable, str(S / script), *args], input=json.dumps(data) if data is not SANS_DONNEES else None, text=True, capture_output=True)
 
 def usage(c, d):
     return [{'sourceId': p, 'report': {'status': 'available', 'windows': [{'id': '5h', 'usedPct': n}]}} for p, n in [('claude',c),('codex',d)] if n is not None]
@@ -45,7 +47,7 @@ class Routage(unittest.TestCase):
 
 FIX = ROOT / 'tests/fixtures'
 
-class CasBrief(unittest.TestCase):
+class Aides:
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
@@ -61,6 +63,11 @@ class CasBrief(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stderr)
         return json.loads(r.stdout)
 
+    def lancement(self, provider, model, thinking='medium', mode='auto', role='dev', extra=()):
+        catalogue=FIX/('models-'+provider+'.json')
+        return call('paseo-controle-lancement.py','lancement','--role',role,'--provider',provider,'--model',model,'--thinking',thinking,'--mode',mode,'--catalogue',str(catalogue),*extra)
+
+class CasBrief(Aides, unittest.TestCase):
     def test_fixture_usage_et_hebdo(self):
         doc = json.loads((FIX / 'usage-ls.json').read_text())
         e = self.etat(doc, '--maintenant', '2026-12-04T15:53:00Z')
@@ -115,10 +122,6 @@ class CasBrief(unittest.TestCase):
             self.assertEqual(o['independance_fournisseur'],pref != codeur)
             self.assertEqual(o['effort'],'medium')
 
-    def lancement(self, provider, model, thinking='medium', mode='auto', role='dev', extra=()):
-        catalogue=FIX/('models-'+provider+'.json')
-        return call('paseo-controle-lancement.py','lancement','--role',role,'--provider',provider,'--model',model,'--thinking',thinking,'--mode',mode,'--catalogue',str(catalogue),*extra)
-
     def test_modeles_et_urgence(self):
         for provider,model in [('claude','claude-opus-5-5'),('codex','gpt-6.2-astra')]:
             for role in ('dev','correction','revue','re-revue'):
@@ -150,7 +153,7 @@ class CasBrief(unittest.TestCase):
                 self.assertEqual(r.stdout.strip(),'erreur',wrapper.format(argument))
 
 
-class RegressionB1(CasBrief):
+class RegressionB1(Aides, unittest.TestCase):
     def test_catalogue_forge(self):
         for options in ('not-medium', {'medium':False}, None):
             f=Path(self.tmp.name)/'catalogue'; f.write_text(json.dumps([{'id':'gpt-6.1-terra','thinkingOptionIds':options}]))
@@ -165,12 +168,25 @@ class RegressionB1(CasBrief):
             r=call('paseo-crochet.py',data={'tool_name':'mcp__paseo__'+nom,'tool_input':entree})
             self.assertEqual(r.stdout.strip(),'erreur')
 
+    def test_mcp_champs_libres(self):
+        entree={'provider':'codex', 'model':'gpt-6.1-terra', 'labels':{'model_previous':'codex/gpt-6.2-astra'}, 'title':'astra', 'initialPrompt':'bypass'}
+        r=call('paseo-crochet.py',data={'tool_name':'mcp__paseo__create_agent','tool_input':entree})
+        self.assertEqual(r.stdout.strip(),'lancement')
+        entree['settings']={'config':{'modeId':'bypassPermissions'}}
+        r=call('paseo-crochet.py',data={'tool_name':'mcp__paseo__create_agent','tool_input':entree})
+        self.assertEqual(r.stdout.strip(),'erreur')
+
+    def test_alias_cinq_heures(self):
+        for alias in ('5 h', '5-hour', '5 hour'):
+            doc={'provider':'claude','windows':[{'label':alias,'used_percent':80,'resets_at':'2026-12-04T12:20:00Z'}]}
+            self.assertEqual(self.etat(doc,'--maintenant','2026-12-04T12:00:00Z')['claude']['pression'],40)
+
     def test_statut_et_structure(self):
         obj={'provider':'claude','status':'unavailable','windows':[{'label':'5h','used_percent':30}]}
         self.assertEqual(self.etat(obj)['claude']['bande'],'inconnu')
         obj['status']='ok'; self.assertEqual(self.etat(obj)['claude']['pression'],30)
         for doc in ({'providers':None}, None, 2):
-            r=call('paseo-routage.py','etat',data=doc) if doc is not None else call('paseo-routage.py','etat',data={'providers':None})
+            r=call('paseo-routage.py','etat',data=doc)
             self.assertEqual(r.returncode,1); self.assertNotIn('Traceback',r.stderr)
         doc=usage(10,20); doc[0]['report']['windows'][0]['usedPct']=10**400
         self.assertEqual(self.etat(doc)['claude']['bande'],'inconnu')

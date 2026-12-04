@@ -194,11 +194,23 @@ def interdit(cle, valeur):
     return (("model" in cle or "provider" in cle or "fournisseur" in cle) and any(x in v for x in ("opus", "astra"))) or ("mode" in cle and ("bypass" in v or "full-access" in v))
 
 
+# Les champs libres (labels, titre, prompt, etc.) ne sont pas de la configuration.
+CHAMPS_MCP = {"provider", "providerid", "model", "modelid", "mode", "modeid"}
+OBJETS_MCP = {"config", "configuration", "settings", "options", "agent", "agentconfig", "agentsettings", "schedule", "scheduleconfig"}
+OUTILS_MCP_CONTROLES = {"create_agent", "update_agent", "set_agent_mode", "create_schedule", "update_schedule"}
+
+
 def champs_interdits(obj):
-    if isinstance(obj, dict):
-        return any(isinstance(k, str) and interdit(k, v) or champs_interdits(v) for k, v in obj.items())
-    if isinstance(obj, list):
-        return any(champs_interdits(v) for v in obj)
+    if not isinstance(obj, dict):
+        return False
+    for cle, valeur in obj.items():
+        if not isinstance(cle, str):
+            continue
+        normalise = cle.lower().replace("_", "").replace("-", "")
+        if normalise in CHAMPS_MCP and interdit(cle, valeur):
+            return True
+        if normalise in OBJETS_MCP and champs_interdits(valeur):
+            return True
     return False
 
 
@@ -211,7 +223,7 @@ def classer(donnees):
     bas = outil.lower()
     if bas.startswith("mcp__") and "paseo" in bas:
         nom = bas.rsplit("__", 1)[-1]
-        if nom not in LECTURE_MCP and champs_interdits(entree):
+        if nom in OUTILS_MCP_CONTROLES and champs_interdits(entree):
             return "erreur"
         return "lecture" if nom in LECTURE_MCP else "lancement" if nom in LANCEMENT_MCP else "action"
     if "command" not in entree:

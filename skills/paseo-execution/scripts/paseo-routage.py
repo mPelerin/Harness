@@ -55,7 +55,7 @@ def etats(documents, maintenant, cours):
                     invalide.add(p); continue
                 reset = date(w.get('resetsAt', w.get('resets_at')))
                 duree = w.get('durationSeconds')
-                cinq_heures = duree == 18000 if 'durationSeconds' in w else nom.strip().lower() in ('five_hour', '5h', 'session', 'current session')
+                cinq_heures = duree == 18000 if 'durationSeconds' in w else nom.strip().lower() in ('five_hour', '5h', '5 h', '5-hour', '5 hour', 'session', 'current session')
                 if cinq_heures and reset and dt.timedelta(0) <= reset - maintenant <= dt.timedelta(minutes=20):
                     n /= 2
                 compte.append((n, nom))
