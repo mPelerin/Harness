@@ -48,7 +48,7 @@ const tools = [
 ];
 
 const messages = {
-  FIL_ABSENT: 'Métadonnée openai/session absente. Aucune opération effectuée.',
+  FIL_ABSENT: 'Fil non identifié. Aucune opération effectuée.',
   OUTIL_INCONNU: 'Outil inconnu.',
   ENTREE_INVALIDE: 'Entrée invalide. Aucune opération effectuée.',
   CIBLE_ABSENTE: 'Cible absente. Aucune opération effectuée.',
@@ -103,11 +103,9 @@ export function createDispatcher({ cible, hermes, clock = Date.now, trace = () =
   const sel = randomBytes(32);
 
   function empreinteFil(meta) {
-    const session = meta?.['openai/session'];
-    const subject = meta?.['openai/subject'];
-    if (typeof session !== 'string' || session.length === 0 || session.length > 1024) return null;
-    return createHmac('sha256', sel)
-      .update(JSON.stringify([session, typeof subject === 'string' ? subject : null])).digest('hex');
+    const fil = [meta?.['openai/session'], meta?.['openai/subject']];
+    if (!fil.every((v) => typeof v === 'string' && v.length > 0 && v.length <= 1024)) return null;
+    return createHmac('sha256', sel).update(JSON.stringify(fil)).digest('hex');
   }
 
   const identifiants = ({ mission_id }) => ({

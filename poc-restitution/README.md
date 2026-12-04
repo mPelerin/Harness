@@ -30,6 +30,8 @@ Le port vient de `PASEO_POC_PORT` (18762 sinon). Le faux Hermès refuse le port 
 
 Le serveur crée lui-même `mission_id`. Un identifiant inconnu, expiré ou venu d'un autre fil reçoit la même réponse, "Mission indisponible dans ce fil".
 
+Chaque appel doit porter `openai/session` et `openai/subject`, deux chaînes non vides. Sinon les trois outils refusent.
+
 Sans `mission_id`, le même brief dans le même fil retrouve la mission déjà ouverte. Pour une seconde exécution, changez le brief.
 
 La restitution se fait par **consultation**. Le résultat est lu quand le fil le demande. Le serveur n'envoie rien de lui-même.

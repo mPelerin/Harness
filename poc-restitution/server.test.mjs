@@ -143,6 +143,26 @@ test('entrée mal formée refusée, sans action', async () => {
   assert.equal(hermes.executions.size, 0);
 });
 
+test('fil sans session et sujet non vides : même refus aux trois outils, aucune exécution', async () => {
+  const { outil, hermes, traces } = pont();
+  const reponses = [];
+  for (const meta of [{ 'openai/session': 'fil-a' }, { 'openai/subject': 'personne' },
+    { ...filA, 'openai/subject': '' }, { ...filA, 'openai/subject': 12 },
+    { ...filA, 'openai/subject': 'x'.repeat(1025) }]) {
+    const mission_id = randomUUID();
+    reponses.push(await outil('hermes_mission_ouvrir', { cible, brief }, meta),
+      await outil('hermes_mission_etat', { mission_id }, meta),
+      await outil('hermes_mission_resultat', { mission_id }, meta));
+  }
+  for (const reponse of reponses) {
+    refus(reponse, 'FIL_ABSENT');
+    assert.deepEqual(reponse, reponses[0]);
+  }
+  assert.doesNotMatch(reponses[0].content[0].text, /session|subject|sujet/i);
+  assert.equal(hermes.executions.size, 0);
+  assert.equal(traces.some((t) => t.evenement === 'mission_ouverte'), false);
+});
+
 test('implémentation réelle : refus faute de preuve, zéro requête réseau', async (t) => {
   let requetes = 0;
   const serveur = createServer((_, reponse) => { requetes += 1; reponse.end('{}'); });
@@ -182,7 +202,7 @@ test('un autre fil ne distingue pas une mission étrangère d\'une mission inexi
   const { mission_id } = (await ouvrir({ cible, brief })).structuredContent;
   const inconnue = randomUUID();
   const autreSujet = { ...filA, 'openai/subject': 'quelqu-un-d-autre' };
-  for (const meta of [filB, autreSujet, { 'openai/session': 'fil-a' }]) {
+  for (const meta of [filB, autreSujet]) {
     for (const nom of ['hermes_mission_etat', 'hermes_mission_resultat']) {
       const etrangere = await outil(nom, { mission_id }, meta);
       assert.equal(etrangere.content[0].text, 'Mission indisponible dans ce fil.');
