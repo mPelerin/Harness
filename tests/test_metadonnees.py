@@ -440,7 +440,7 @@ class DeuxProjetsTest(NoteJetable):
 
     def setUp(self):
         super().setUp()
-        self.init()
+        self.ident = self.init()["harness_id"]
         self.beta = self.coffre / "Beta"
         (self.beta / "Beta.md").write_text("# Beta\n", encoding="utf-8")
         self.ident_beta = m.initialiser(self.autorite, "Beta", "initialisation")["harness_id"]
@@ -463,10 +463,20 @@ class DeuxProjetsTest(NoteJetable):
     def etat_de_beta(self):
         return {p.name: (p.stat().st_ino, p.stat().st_mtime_ns, p.read_bytes()) for p in self.beta.iterdir()}
 
+    def lier_alpha(self, autorite, dossier):
+        preuve = m.prouver(autorite, "Alpha", "fil-2", "association")
+        return m.lier(autorite, "Alpha", "fil-2", self.ident, str(dossier), "association", preuve=preuve)
+
     def tout_est_refuse_sur_beta(self, autorite):
         avant = self.etat_de_beta()
+        preuve_alpha = m.prouver(self.autorite, "Alpha", "fil-2", "association")
         actions = {"lire": lambda: m.lire(autorite, "Beta"),
-                   "prouver": lambda: m.prouver(autorite, "Beta", "fil-1", "association")}
+                   "prouver": lambda: m.prouver(autorite, "Beta", "fil-1", "association"),
+                   "lier Alpha vers la racine de Beta": lambda: m.lier(
+                       autorite, "Alpha", "fil-2", self.ident, str(self.beta), "association", preuve=preuve_alpha),
+                   "lier Alpha avec l'identité et la preuve de Beta": lambda: m.lier(
+                       autorite, "Alpha", "fil-1", self.ident_beta, str(self.coffre / "Alpha"), "association",
+                       preuve=self.preuve_beta)}
         for role in TOUS:
             actions[f"initialiser {role}"] = lambda role=role: m.initialiser(autorite, "Beta", role)
             actions[f"qualifier {role}"] = lambda role=role: m.qualifier(
@@ -486,32 +496,41 @@ class DeuxProjetsTest(NoteJetable):
     def role_utilisable_sur_alpha(self, autorite, role):
         if role == "qualification":
             self.assertTrue(m.qualifier(autorite, "Alpha", {"harness_niveau": "light"}, role)["ecrit"])
-        else:
+        elif role == "initialisation":
             self.assertFalse(m.initialiser(autorite, "Alpha", role)["ecrit"])
+        else:
+            self.assertTrue(self.lier_alpha(autorite, self.coffre / "Alpha")["ecrit"])
 
     def test_chaque_role_reste_dans_son_projet(self):
-        for role in ("qualification", "initialisation"):
+        origine = self.note.read_text(encoding="utf-8")
+        for role in TOUS:
             for beta_declare in (False, True):
                 with self.subTest(role=role, beta_declare_sans_role=beta_declare):
+                    self.note.write_text(origine, encoding="utf-8")
                     autorite = self.autorite_limitee(role, beta_declare)
                     self.tout_est_refuse_sur_beta(autorite)
                     avant = self.etat_de_beta()
-                    self.note.write_text(self.note.read_text(encoding="utf-8").replace(
-                        "harness_niveau: light\n", ""), encoding="utf-8")
                     self.role_utilisable_sur_alpha(autorite, role)  # l'autorité limitée fonctionne bien
                     self.assertEqual(self.etat_de_beta(), avant)
 
     def test_harness_racine_pointee_vers_le_voisin_reste_informative(self):
         origine = self.note.read_text(encoding="utf-8")
         for racine in ("Beta", "../Beta", str(self.beta)):
-            for role in ("qualification", "initialisation"):
+            for role in TOUS:
                 with self.subTest(role=role, racine=racine):
                     modifiee = origine.replace('harness_racine: "Alpha"', f"harness_racine: {json.dumps(racine)}")
                     self.note.write_text(modifiee, encoding="utf-8")
                     autorite = self.autorite_limitee(role, beta_declare=True)
                     self.tout_est_refuse_sur_beta(autorite)
                     avant = self.etat_de_beta()
-                    self.role_utilisable_sur_alpha(autorite, role)
+                    if role == "association":
+                        # note incohérente : aucun rattachement, même sur Alpha, quelle que soit la racine annoncée
+                        for dossier, motif in ((self.coffre / "Alpha", "harness_racine"), (self.beta, "racine liée")):
+                            with self.assertRaisesRegex(m.Refus, motif):
+                                self.lier_alpha(autorite, dossier)
+                        self.assertEqual(self.note.read_text(encoding="utf-8"), modifiee)
+                    else:
+                        self.role_utilisable_sur_alpha(autorite, role)
                     self.assertEqual(self.etat_de_beta(), avant)
                     self.assertEqual(m.lire(autorite, "Alpha")["metadonnees"]["harness_racine"], racine)
 
