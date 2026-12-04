@@ -73,9 +73,10 @@ export function fauxHermes({ delaiMs = 0, clock = Date.now } = {}) {
     mode: 'faux',
     executions,
     rattachement_prouve: () => true,
-    async soumettre(demande) {
+    // Le brief n'est pas gardé : il survivrait à l'expiration de la mission.
+    async soumettre({ session, cible }) {
       const runId = 'faux-' + randomUUID();
-      executions.set(runId, { ...demande, prete: clock() + delaiMs });
+      executions.set(runId, { session, cible, prete: clock() + delaiMs });
       return { run_id: runId };
     },
     async suivre(runId) {

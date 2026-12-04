@@ -245,6 +245,15 @@ test('mission expirée : indisponible, et son identifiant ne relance rien', asyn
   assert.equal(hermes.executions.size, 1);
 });
 
+test('le faux Hermès ne garde aucune copie du brief après expiration', async () => {
+  let maintenant = 0;
+  const { ouvrir, outil, hermes } = pont({ clock: () => maintenant });
+  const { mission_id } = (await ouvrir({ cible, brief })).structuredContent;
+  maintenant = 60 * 60 * 1000;
+  refus(await outil('hermes_mission_etat', { mission_id }), 'MISSION_INDISPONIBLE');
+  assert.ok(!JSON.stringify([...hermes.executions.values()]).includes(brief));
+});
+
 test('envoi au sort inconnu : état incertain, jamais de second envoi', async () => {
   let envois = 0;
   const hermes = { ...fauxHermes(), soumettre: async () => { envois += 1; throw new Error('coupure'); } };
