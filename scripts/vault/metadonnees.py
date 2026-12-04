@@ -52,8 +52,57 @@ def _decouper(texte):
     raise Refus("en-tête ouvert mais jamais fermé")
 
 
+def _refuser_yaml_indirect(lignes):
+    """Échoue fermé : clé complexe, ancre, alias, étiquette ou second document peuvent cacher une clé harness_."""
+    guillemet, crochets, texte_long = "", 0, None
+    for ligne in lignes:
+        retrait = len(ligne) - len(ligne.lstrip(" "))
+        if texte_long is not None:  # contenu d'un texte | ou > : rien n'y est interprété
+            cle, contenu = texte_long
+            if not ligne.strip():
+                continue
+            if retrait > cle and (contenu is None or retrait >= contenu):
+                texte_long = (cle, retrait if contenu is None else contenu)
+                continue
+            texte_long = None
+        if not guillemet and not crochets and re.match(r"%|(?:---|\.\.\.)(?=\s|$)", ligne):
+            raise Refus("en-tête à plusieurs documents ou à directive : refusé")
+        debut, rang = not guillemet, 0  # debut : une valeur peut commencer ici, un indicateur y aurait un sens
+        while rang < len(ligne):
+            c, apres = ligne[rang], ligne[rang + 1:rang + 2]
+            seul = apres == "" or apres.isspace()
+            if guillemet:
+                if (c == "\\" and guillemet == '"') or (c == guillemet == "'" and apres == "'"):
+                    rang += 1
+                elif c == guillemet:
+                    guillemet = ""
+            elif c.isspace():
+                pass
+            elif c == "#" and (rang == 0 or ligne[rang - 1].isspace()):
+                break
+            elif debut and (c in "&*!" or (c == "?" and seul)):
+                raise Refus(f"en-tête avec clé complexe, ancre, alias ou étiquette : refusé ({ligne.strip()!r})")
+            elif debut and c == "-" and seul:
+                pass
+            elif debut and c in "\"'":
+                guillemet, debut = c, False
+            elif debut and c in "[{":
+                crochets += 1
+            elif debut and not crochets and re.fullmatch(r"[|>][0-9+-]*\s*(?:#.*)?\s*", ligne[rang:]):
+                texte_long = (retrait, None)
+                break
+            elif crochets and c in "]}":
+                crochets, debut = crochets - 1, False
+            elif crochets and c == ",":
+                debut = True
+            else:
+                debut = c == ":" and (seul or crochets > 0)
+            rang += 1
+
+
 def _blocs(lignes, fin):
     """{clé harness_* : (première ligne, ligne suivant sa valeur)}."""
+    _refuser_yaml_indirect(lignes[1:fin])
     utiles = [l for l in lignes[1:fin] if l.strip() and not l.lstrip().startswith("#")]
     if utiles and utiles[0][0] in " \t{[?":
         raise Refus("en-tête d'une forme non prise en charge")

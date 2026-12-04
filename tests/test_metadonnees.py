@@ -661,6 +661,50 @@ class PreuveDeFilTest(NoteJetable):
         self.refuse_sans_rien_changer(lambda: self.lier(preuve=preuve))
 
 
+class EnteteIndirectTest(NoteJetable):
+    """Une clé harness_ peut se cacher derrière du YAML que le lecteur ne suit pas : il refuse."""
+
+    COLLISION = "---\ntype: journal\n? harness_fils\n: [fil-1]\n---\n"
+
+    def test_note_de_collision_a_cle_complexe(self):
+        ident = self.init()["harness_id"]
+        autre = self.coffre / "Archives" / "Vieux.md"
+        autre.parent.mkdir()
+        autre.write_text(self.COLLISION, encoding="utf-8")
+        preuve = m.prouver(self.autorite, "Alpha", "fil-1", "association")
+        self.refuse_sans_rien_changer(lambda: m.lier(
+            self.autorite, "Alpha", "fil-1", ident, str(self.coffre / "Alpha"), "association", preuve=preuve))
+
+    def test_formes_indirectes_refusees(self):
+        for entete in ("a: 1\n? harness_fils\n: [fil-1]", "a:\n  ? harness_fils\n  : 1", "x: &nom harness_fils",
+                       "x: 1\n*nom : [fil-1]", "x: *nom", "<<: *defaut", "x: !!str harness_fils", "x: 1\n!t y: 1",
+                       "x:\n- &a y", "x: [a, &b c]", "x: {? harness_fils: 1}", "x: [a,\n  *b]", "x: {\"k\":*b}",
+                       "x: 1\n...\nharness_fils: [fil-1]", "x: 1\n--- !t\ny: 2", "%YAML 1.2\nx: 1",
+                       "x:\n- a: |\n    texte\n  b: *nom"):
+            note = f"---\n{entete}\n---\ncorps\n"
+            with self.assertRaises(m.Refus, msg=entete):
+                m.lire_entete(note)
+            with self.assertRaises(m.Refus, msg=entete):
+                m.ecrire_entete(note, {"harness_niveau": "light"})
+
+    def test_ponctuation_ordinaire_acceptee(self):
+        for entete in ('resume: "! attention * & ? "', "titre: Tom & Jerry !", "u: https://x.test/?a&b=*",
+                       "d: |\n  * puce\n  & et\n  ? doute\n\n  ! fin", "d: >-\n    *gras*", "l: [\"&a\", 'b*c', d!]",
+                       "q: 'une ligne\n  * sa suite'", 'q: "il dit \\"*\\""', "s: x  # &commentaire", "t: quoi ?",
+                       "tags:\n- a\n- -1", 'suivant: "[[Alpha - 01 Discovery]]"'):
+            self.assertEqual(m.lire_entete(f"---\n{entete}\nharness_niveau: light\n---\n"),
+                             {"harness_niveau": "light"}, entete)
+
+    def test_les_entetes_du_classeur_genere_restent_acceptes(self):
+        outil = Path(__file__).resolve().parents[1] / "scripts/vault/vault_projets.py"
+        subprocess.run([sys.executable, "-B", str(outil), "nouveau", "Gamma"], check=True, capture_output=True,
+                       env={**os.environ, "VAULT_PROJETS": str(self.coffre), "HARNESS_CONF": str(self.dehors / "x")})
+        notes = list((self.coffre / "Gamma").rglob("*.md"))
+        self.assertGreater(len(notes), 20)
+        for note in notes:
+            self.assertEqual(m.lire_entete(note.read_text(encoding="utf-8")), {}, str(note))
+
+
 class LigneDeCommandeTest(NoteJetable):
     def setUp(self):
         super().setUp()

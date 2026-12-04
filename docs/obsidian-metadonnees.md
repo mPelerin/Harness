@@ -106,7 +106,7 @@ Le nommage des fichiers de conflit de LiveSync n'a pas été trouvé dans sa doc
 
 La recherche de collision relit les notes `.md` du coffre, hors dossiers cachés et `node_modules`.
 
-Seules les formes simples de l'en-tête sont comprises pour les clés `harness_` (texte, vrai ou faux, liste). Toute autre forme est refusée. Un commentaire placé à l'intérieur d'une liste réécrite disparaît.
+Seules les formes simples de l'en-tête sont comprises pour les clés `harness_` (texte, vrai ou faux, liste). Toute autre forme est refusée. Un en-tête qui contient une clé complexe (`? `), une ancre (`&`), un alias (`*`), une étiquette (`!`), une directive ou un second document est refusé en entier, même si ces signes ne touchent pas une clé `harness_`. Entre guillemets ou au milieu d'un texte, ils restent permis. Un commentaire placé à l'intérieur d'une liste réécrite disparaît.
 
 Un nom de dossier avec une espace insécable, un emoji composé ou un mélange latin et grec est refusé.
 
