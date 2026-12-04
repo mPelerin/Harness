@@ -5,6 +5,10 @@ const versions = new Set(['2024-11-05', '2025-03-26', '2025-06-18', '2025-11-25'
 const duree = 60 * 60 * 1000;
 const capacite = 100;
 const champsCible = ['projet_id', 'dossier', 'profil'];
+// Figée ici : un autre fichier --cible ne doit pas pouvoir rediriger le port réel.
+const cibleReference = Object.freeze({
+  projet_id: 'p_1cebc2e2', dossier: '/srv/paseo-phase-06/lot2-espace-test', profil: 'orchestrator',
+});
 
 const schema = (properties, required = Object.keys(properties)) => ({
   type: 'object', properties, required, additionalProperties: false,
@@ -91,6 +95,9 @@ export function chargerCible(chemin) {
 export function createDispatcher({ cible, hermes, clock = Date.now, trace = () => {} } = {}) {
   if (!conforme(schemaCible, cible)) throw new Error('CIBLE_ABSENTE');
   if (!hermes) throw new Error('HERMES_ABSENT');
+  if (hermes.mode !== 'faux' && champsCible.some((champ) => cible[champ] !== cibleReference[champ])) {
+    throw new Error('CIBLE_NON_CONFORME : hors faux Hermès, seule la cible de référence est admise.');
+  }
   // shortcut: missions en mémoire, un redémarrage les oublie ; les persister avant tout envoi réel.
   const missions = new Map();
   const sel = randomBytes(32);

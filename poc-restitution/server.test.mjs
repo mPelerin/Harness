@@ -23,6 +23,9 @@ const fichierCible = fichier(JSON.stringify({
 }));
 const cible = chargerCible(fichierCible);
 const brief = 'Dire bonjour.';
+const reference = {
+  projet_id: 'p_1cebc2e2', dossier: '/srv/paseo-phase-06/lot2-espace-test', profil: 'orchestrator',
+};
 const filA = { 'openai/session': 'fil-a', 'openai/subject': 'personne' };
 const filB = { 'openai/session': 'fil-b', 'openai/subject': 'personne' };
 
@@ -146,12 +149,24 @@ test('implémentation réelle : refus faute de preuve, zéro requête réseau', 
   await new Promise((resolve) => serveur.listen(0, '127.0.0.1', resolve));
   t.after(() => serveur.close());
   const url = `http://127.0.0.1:${serveur.address().port}/p/orchestrator/v1/runs`;
-  const { ouvrir, outil } = pont({ hermes: hermesReel({ cheminCle: fichier('inutile'), url }) });
-  refus(await ouvrir({ cible, brief }), 'RATTACHEMENT_NON_PROUVE');
+  const { ouvrir, outil } = pont({ cible: reference, hermes: hermesReel({ cheminCle: fichier('inutile'), url }) });
+  refus(await ouvrir({ cible: reference, brief }), 'RATTACHEMENT_NON_PROUVE');
   const mission_id = randomUUID();
-  refus(await ouvrir({ cible, brief, mission_id }), 'RATTACHEMENT_NON_PROUVE');
+  refus(await ouvrir({ cible: reference, brief, mission_id }), 'RATTACHEMENT_NON_PROUVE');
   refus(await outil('hermes_mission_etat', { mission_id }), 'MISSION_INDISPONIBLE');
   assert.equal(requetes, 0);
+});
+
+test('mode réel : seule la cible de référence est admise, une autre n\'atteint jamais le port', async () => {
+  let appels = 0;
+  const compter = () => { appels += 1; return false; };
+  const hermes = { mode: 'reel', rattachement_prouve: compter, soumettre: compter, suivre: compter, resultat: compter };
+  for (const autre of [{ projet_id: 'p_essai' }, { dossier: '/srv/essai/espace' }, { profil: 'verifier' }]) {
+    assert.throws(() => createDispatcher({ cible: { ...reference, ...autre }, hermes }), /CIBLE_NON_CONFORME/);
+  }
+  const { ouvrir } = pont({ cible: reference, hermes });
+  refus(await ouvrir({ cible: { ...reference, projet_id: 'p_essai' }, brief }), 'CIBLE_DIFFERENTE');
+  assert.equal(appels, 0);
 });
 
 test('une preuve autre que le booléen vrai reste un refus', async () => {

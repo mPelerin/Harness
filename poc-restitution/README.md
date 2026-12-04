@@ -11,6 +11,8 @@ node --test                                 # depuis ce dossier
 
 Le démarrage exige un chemin de cible et un mode. Rien n'est choisi par défaut.
 
+En mode réel, la cible doit être la référence figée dans `server.mjs` (profil orchestrator, projet p_1cebc2e2, dossier /srv/paseo-phase-06/lot2-espace-test). Sinon le démarrage échoue. Une cible de test n'est admise qu'avec `--faux`, hors port 18761.
+
 ```sh
 node http.mjs --cible /chemin/vers/cible.json --faux
 node http.mjs --cible /chemin/vers/cible.json --cle /chemin/vers/fichier-de-cle

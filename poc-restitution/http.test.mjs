@@ -19,10 +19,12 @@ function fichier(contenu) {
   return chemin;
 }
 
-const cible = { projet_id: 'p_1cebc2e2', dossier: '/srv/essai/espace', profil: 'orchestrator' };
-const fichierCible = fichier(JSON.stringify({
-  profil_hermes: cible.profil, projet_hermes: { id: cible.projet_id, dossier: cible.dossier },
+const fichierDeCible = ({ projet_id, dossier, profil }) => fichier(JSON.stringify({
+  profil_hermes: profil, projet_hermes: { id: projet_id, dossier },
 }));
+const cible = { projet_id: 'p_1cebc2e2', dossier: '/srv/essai/espace', profil: 'orchestrator' };
+const fichierCible = fichierDeCible(cible);
+const reference = { ...cible, dossier: '/srv/paseo-phase-06/lot2-espace-test' };
 
 async function demarrer(t, options) {
   const enfant = spawn(process.execPath, [ici('http.mjs'), ...options], { env: { PASEO_POC_PORT: '0' } });
@@ -74,8 +76,8 @@ test('trajet complet sur /mcp avec le faux Hermès, trace sans secret', async (t
 
 test('mode réel : envoi refusé, la clé n\'apparaît nulle part', async (t) => {
   const cle = randomBytes(24).toString('hex');
-  const serveur = await demarrer(t, ['--cle', fichier(cle), '--cible', fichierCible]);
-  const reponse = await outil(serveur.url, 'hermes_mission_ouvrir', { cible, brief: 'Dire bonjour.' }, secretsDeFil());
+  const serveur = await demarrer(t, ['--cle', fichier(cle), '--cible', fichierDeCible(reference)]);
+  const reponse = await outil(serveur.url, 'hermes_mission_ouvrir', { cible: reference, brief: 'Dire bonjour.' }, secretsDeFil());
   assert.equal(reponse.structuredContent.code, 'RATTACHEMENT_NON_PROUVE');
   const sortie = await serveur.arreter();
   assert.ok(!`${sortie}${JSON.stringify(reponse)}`.includes(cle));
@@ -114,4 +116,18 @@ test('démarrage sans choix explicite : refus', () => {
   const script = spawnSync('sh', [ici('lancer-essai.sh')], { encoding: 'utf8', timeout: 5000 });
   assert.notEqual(script.status, 0);
   assert.match(script.stderr, /cible\.json/);
+});
+
+test('une autre cible bloque le démarrage réel et reste admise avec le faux Hermès', async (t) => {
+  for (const autre of [{ projet_id: 'p_essai' }, { dossier: '/srv/essai/espace' }]) {
+    const { status, stderr } = spawnSync(process.execPath,
+      [ici('http.mjs'), '--cle', join(dossierTemp, 'absente'), '--cible', fichierDeCible({ ...reference, ...autre })],
+      { env: { PASEO_POC_PORT: '0' }, encoding: 'utf8', timeout: 5000 });
+    assert.equal(status, 1);
+    assert.match(stderr, /CIBLE_NON_CONFORME/);
+  }
+  const essai = { ...reference, projet_id: 'p_essai' };
+  const serveur = await demarrer(t, ['--faux', '--cible', fichierDeCible(essai)]);
+  const reponse = await outil(serveur.url, 'hermes_mission_ouvrir', { cible: essai, brief: 'Dire bonjour.' }, secretsDeFil());
+  assert.equal(reponse.structuredContent.projet_id, 'p_essai');
 });
