@@ -226,6 +226,66 @@ class RepliTest(Base):
                         self.script("repli.sh", *options, "--prefixe", prefixe, code=1)
                         self.assertEqual(arbre(cas), avant)
 
+    def au_format_07a26d3(self):
+        """07a26d3 notait "genere, fichier, version d'avant", sans empreinte. La date du journal est gardée."""
+        for journal in (self.prefixe / ".local/state/harness/installations").glob("*.journal"):
+            date = journal.stat().st_mtime_ns
+            lignes = journal.read_text(encoding="utf-8").splitlines()
+            journal.write_text("".join("\t".join(l.split("\t")[:3]) + "\n" for l in lignes), encoding="utf-8")
+            os.utime(journal, ns=(date, date))
+            self.assertEqual({len(l.split("\t")) for l in journal.read_text(encoding="utf-8").splitlines()}, {3})
+
+    def test_journaux_au_format_07a26d3_acceptes(self):
+        self.script("installer.sh", "--prefixe", self.prefixe)
+        premiere = self.utile(self.prefixe)
+        (self.instance / "profil.md").write_text("## Profil\n\n- Changé.\n", encoding="utf-8")
+        self.script("installer.sh", "--prefixe", self.prefixe)
+        self.au_format_07a26d3()
+        self.script("repli.sh", "--prefixe", self.prefixe)
+        self.assertEqual(self.utile(self.prefixe), premiere)
+        self.script("repli.sh", "--prefixe", self.prefixe)
+        self.assertEqual(self.utile(self.prefixe), {})
+
+    def test_sans_empreinte_un_fichier_remplace_reste_refuse(self):
+        self.script("installer.sh", "--prefixe", self.prefixe)
+        self.au_format_07a26d3()
+        etat = self.prefixe / ".local/state/harness"
+        genere, (journal,) = etat / "AGENTS.md", (etat / "installations").glob("*.journal")
+        original, date = genere.read_bytes(), genere.stat().st_mtime_ns
+        temoin = self.accueil.parent / "temoin"
+        temoin.write_bytes(original)
+
+        def retouche():  # un millième de seconde après le journal suffit
+            genere.write_bytes(original + "ajout à la main\n".encode())
+            os.utime(genere, ns=(journal.stat().st_mtime_ns + 1_000_000,) * 2)
+
+        def autre_contenu():  # même avec une date ancienne
+            genere.write_text("un autre fichier\n", encoding="utf-8")
+            os.utime(genere, ns=(date, date))
+
+        def lien():
+            genere.unlink()
+            genere.symlink_to(temoin)
+
+        for remplacer in (retouche, autre_contenu, lien):
+            with self.subTest(remplacer.__name__):
+                remplacer()
+                avant = arbre(self.accueil.parent)
+                self.assertIn("a changé depuis", self.script("repli.sh", "--prefixe", self.prefixe, code=1))
+                self.assertEqual(arbre(self.accueil.parent), avant)
+                genere.write_bytes(original)
+                os.utime(genere, ns=(date, date))
+
+    def test_avec_empreinte_la_date_ne_suffit_pas(self):
+        self.script("installer.sh", "--prefixe", self.prefixe)
+        genere = self.prefixe / ".local/state/harness/AGENTS.md"
+        date = genere.stat().st_mtime_ns
+        genere.write_bytes(genere.read_bytes() + "ajout discret\n".encode())
+        os.utime(genere, ns=(date, date))
+        avant = arbre(self.prefixe)
+        self.assertIn("a changé depuis", self.script("repli.sh", "--prefixe", self.prefixe, code=1))
+        self.assertEqual(arbre(self.prefixe), avant)
+
     def test_repli_n_ecrase_pas_ce_qui_a_change_depuis(self):
         self.script("installer.sh")
         lien = self.accueil / ".claude/CLAUDE.md"

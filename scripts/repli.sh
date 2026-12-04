@@ -107,6 +107,17 @@ lien_a_retirer() {
   return 1
 }
 
+# Journal de la version 07a26d3 : pas d'empreinte. Les règles restent admises si elles portent
+# l'en-tête de l'installeur et ne sont pas plus récentes que le journal, écrit après elles.
+# shortcut: une retouche qui garde l'en-tête avec une date ancienne passe ; seule l'empreinte la voit.
+intact_sans_empreinte() {
+  local premiere=""
+  [ -f "$1" ] && [ ! "$1" -nt "$JOURNAL" ] || return 1
+  IFS= read -r premiere < "$1" || return 1
+  case "$premiere" in "<!-- Fichier généré par installer.sh du harness."*) return 0 ;; esac
+  return 1
+}
+
 # ---------------------------------------------------------------- Vérification, sans rien changer
 obstacles=0
 obstacle() { echo "  [bloqué] $*" >&2; obstacles=$((obstacles + 1)); }
@@ -142,6 +153,7 @@ for ligne in "${lignes[@]}"; do
       if [ "$b" != "-" ] && [ ! -f "$b" ]; then obstacle "version précédente introuvable : $b"
       elif [ -L "$a" ]; then obstacle "$a a changé depuis l'installation : c'est devenu un lien"
       elif [ -f "$a" ] && [ "$(sha256sum < "$a")" = "$empreinte" ]; then :
+      elif [ -z "$empreinte" ] && intact_sans_empreinte "$a"; then :
       elif [ "$b" = "-" ] && [ ! -e "$a" ]; then :
       elif [ "$b" != "-" ] && cmp -s -- "$a" "$b"; then :
       else obstacle "$a a changé depuis l'installation"; fi ;;

@@ -83,6 +83,8 @@ Les liens visent le clone du moteur qui lance l'installeur. Pour deux versions c
 
 `repli.sh` annule la dernière installation, y compris une installation faite dans votre dossier personnel avec cette version. Il vérifie tout avant de commencer. Si un fichier a changé depuis, il ne touche à rien. Une installation faite par un moteur plus ancien n'a pas de journal : ses éléments restent dans le dossier de sauvegarde daté.
 
+Les premiers journaux de cette livraison (version `07a26d3`) n'ont pas d'empreinte. Ils restent acceptés si les règles générées portent l'en-tête de l'installeur et ne sont pas plus récentes que le journal. Une retouche qui imiterait cette date ne serait pas vue.
+
 ## Limites connues
 
 - Lancer un agent sur le préfixe passe par `CLAUDE_CONFIG_DIR` ([documentation Claude Code](https://code.claude.com/docs/en/claude-directory), consultée le 4 décembre 2026). Ce n'est pas vérifié ici. Une recherche du même jour signale que vos règles actives peuvent être relues en plus.
