@@ -43,4 +43,110 @@ class Routage(unittest.TestCase):
         for cmd in ["bash -c 'paseo run --model opus'",'sudo -u nobody paseo send --mode bypass']:
             r=call('paseo-crochet.py',data={'tool_name':'Bash','tool_input':{'command':cmd}}); self.assertEqual(r.stdout.strip(),'erreur')
 
+FIX = ROOT / 'tests/fixtures'
+
+class CasBrief(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.f = Path(self.tmp.name) / 'usage.json'
+
+    def choix(self, doc, *args):
+        self.f.write_text(json.dumps(doc))
+        r = call('paseo-routage.py', 'choisir', '--role', 'dev', '--usage', str(self.f), *args)
+        return r, json.loads(r.stdout)
+
+    def etat(self, doc, *args):
+        r = call('paseo-routage.py', 'etat', *args, data=doc)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        return json.loads(r.stdout)
+
+    def test_fixture_usage_et_hebdo(self):
+        doc = json.loads((FIX / 'usage-ls.json').read_text())
+        e = self.etat(doc, '--maintenant', '2026-12-04T15:53:00Z')
+        self.assertEqual((e['claude']['pression'], e['claude']['fenetre_determinante']), (65, 'weekly'))
+        self.assertEqual(e['codex']['pression'], 56)
+
+    def test_portee_modele_et_fenetre_illisible(self):
+        doc = usage(20, 10)
+        doc[0]['report']['windows'].append({'id':'sonnet', 'scope':'model', 'usedPct':99})
+        self.assertEqual(self.etat(doc)['claude']['pression'],20)
+        doc[0]['report']['windows'].append({'id':'weekly', 'usedPct':None})
+        self.assertEqual(self.etat(doc)['claude']['bande'],'inconnu')
+        self.assertEqual(self.choix(doc)[1]['fournisseur'],'codex')
+        doc[1]['report']['status'] = 'unavailable'
+        self.assertEqual(self.choix(doc)[0].returncode,3)
+
+    def test_hermes(self):
+        doc = [{'provider':'claude','windows':[{'label':'hebdomadaire','used_percent':70,'resets_at':None}]}]
+        self.assertEqual(self.etat(doc)['claude']['pression'],70)
+        self.assertEqual(self.etat(doc)['codex']['bande'],'inconnu')
+
+    def test_reinitialisation_hebdo_non_allege(self):
+        doc = usage(80, 20)
+        doc[0]['report']['windows'] = [
+          {'id':'five_hour','usedPct':80,'resetsAt':'2026-12-04T12:20:00Z'},
+          {'id':'weekly','usedPct':60,'resetsAt':'2026-12-04T12:20:00Z'}]
+        e = self.etat(doc, '--maintenant','2026-12-04T12:00:00Z')
+        self.assertEqual((e['claude']['pression'], e['claude']['fenetre_determinante']),(60,'weekly'))
+
+    def test_missions_et_departage(self):
+        r, out = self.choix(usage(40,40), '--en-cours','claude=1,codex=0')
+        self.assertEqual(out['fournisseur'],'codex')
+        self.assertEqual(out['etat']['claude']['pression'],43)
+        self.assertEqual(self.choix(usage(40,41))[1]['fournisseur'],'claude')
+        self.assertEqual(self.choix(usage(43,40))[1]['fournisseur'],'codex')
+        self.assertEqual(self.choix(usage(37,40), '--en-cours','claude=1,codex=0')[1]['fournisseur'],'codex')
+
+    def test_reserve_bascule_complexite(self):
+        self.assertEqual(self.choix(usage(80,90))[0].returncode,3)
+        self.assertEqual(self.choix(usage(80,90),'--priorite','prioritaire')[1]['fournisseur'],'claude')
+        self.assertEqual(self.choix(usage(90,20))[1]['fournisseur'],'codex')
+        r, out = self.choix(usage(1,20),'--complexite','haute')
+        self.assertEqual((out['fournisseur'],out['effort']),('codex','high'))
+        self.assertEqual(self.choix(usage(1,90),'--complexite','haute')[0].returncode,3)
+
+    def test_revues_et_secours(self):
+        for codeur,claude,codex,pref in [('codex',10,10,'claude'),('claude',10,10,'codex'),('codex',90,10,'codex'),('claude',10,90,'claude'),('codex',None,10,'codex'),('claude',10,None,'claude')]:
+            self.f.write_text(json.dumps(usage(claude,codex)))
+            r=call('paseo-routage.py','choisir','--role','revue','--codeur',codeur,'--usage',str(self.f))
+            o=json.loads(r.stdout)
+            self.assertEqual(o['fournisseur'],pref)
+            self.assertEqual(o['independance_fournisseur'],pref != codeur)
+            self.assertEqual(o['effort'],'medium')
+
+    def lancement(self, provider, model, thinking='medium', mode='auto', role='dev', extra=()):
+        catalogue=FIX/('models-'+provider+'.json')
+        return call('paseo-controle-lancement.py','lancement','--role',role,'--provider',provider,'--model',model,'--thinking',thinking,'--mode',mode,'--catalogue',str(catalogue),*extra)
+
+    def test_modeles_et_urgence(self):
+        for provider,model in [('claude','claude-opus-5-5'),('codex','gpt-6.2-astra')]:
+            for role in ('dev','correction','revue','re-revue'):
+                self.assertEqual(self.lancement(provider,model,role=role,extra=['--urgence-extreme-autorisee']).returncode,1)
+        for provider,model in [('claude','claude-sonnet-5-5'),('codex','gpt-6.2-sol')]:
+            self.assertEqual(self.lancement(provider,model).returncode,1)
+            self.assertEqual(self.lancement(provider,model,extra=['--urgence-extreme-autorisee']).returncode,0)
+
+    def test_modes_et_catalogue(self):
+        for mode in ('bypassPermissions','full-access','Full Access'):
+            self.assertEqual(self.lancement('codex','gpt-6.1-terra',mode=mode).returncode,1)
+        self.assertEqual(self.lancement('claude','claude-haiku-5-5',thinking='ultra').returncode,1)
+        p=Path(self.tmp.name)/'catalogue'; p.write_text(json.dumps([{'id':'gpt-6.1-terra','thinkingOptionIds':['low']}]))
+        r=call('paseo-controle-lancement.py','lancement','--role','dev','--provider','codex','--model','gpt-6.1-terra','--thinking','medium','--mode','auto','--catalogue',str(p))
+        self.assertEqual(r.returncode,1)
+        r=call('paseo-controle-lancement.py','lancement','--role','dev','--provider','codex','--model','gpt-6.1-terra','--thinking','medium','--mode','auto')
+        self.assertEqual(r.returncode,1)
+
+    def test_runtime_format_reel_et_repli(self):
+        args=['runtime','--attendu-provider','codex','--attendu-model','gpt-6.1-terra','--attendu-thinking','medium','--agent',str(FIX/'inspect-agent.json')]
+        self.assertEqual(call('paseo-controle-lancement.py',*args).returncode,0)
+        args[4]='gpt-6.2-sol'
+        self.assertEqual(call('paseo-controle-lancement.py',*args).returncode,1)
+
+    def test_crochet_enveloppes(self):
+        for wrapper in ("bash -c 'paseo run {}'", 'sudo -u nobody paseo send {}', 'env X=1 paseo run {}', 'xargs paseo run {}', 'echo $(paseo run {})'):
+            for argument in ('--model opus','--provider=astra','--mode bypassPermissions','--mode=full-access'):
+                r=call('paseo-crochet.py',data={'tool_name':'Bash','tool_input':{'command':wrapper.format(argument)}})
+                self.assertEqual(r.stdout.strip(),'erreur',wrapper.format(argument))
+
 if __name__ == '__main__': unittest.main()

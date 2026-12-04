@@ -24,7 +24,7 @@ def main():
             if not isinstance(agent, dict): return refuse('agent illisible')
             agent = agent.get('agent', agent)
             if not isinstance(agent, dict): return refuse('agent illisible')
-            provider = agent.get('provider'); model = agent.get('model'); thinking = agent.get('thinking')
+            provider = agent.get('Provider'); model = agent.get('Model'); thinking = agent.get('Thinking')
             if (provider, model, thinking) != (a.attendu_provider, a.attendu_model, a.attendu_thinking): return refuse('runtime différent ou invérifiable')
             print('runtime conforme'); return 0
         mode = a.mode.lower().replace('_','-').replace(' ','-')

@@ -1,0 +1,124 @@
+[
+ {
+  "id": "claude:23af6295-45f0-41cd-a9a9-b96ea864f6ce.e0106ee8-cf31-4473-b4e1-5281188a9670",
+  "sourceId": "claude",
+  "sourceLabel": "Claude",
+  "fetchedAt": "2026-12-04T15:53:38.436Z",
+  "report": {
+   "status": "available",
+   "planLabel": "Pro ai",
+   "windows": [
+    {
+     "id": "five_hour",
+     "label": "Session",
+     "shortLabel": "5h",
+     "summary": true,
+     "usedPct": 26,
+     "remainingPct": 74,
+     "resetsAt": "2026-12-04T19:40:00.625886+00:00",
+     "durationSeconds": 18000,
+     "tone": "ok"
+    },
+    {
+     "id": "weekly",
+     "label": "Weekly",
+     "shortLabel": "wk",
+     "summary": true,
+     "usedPct": 65,
+     "remainingPct": 35,
+     "resetsAt": "2026-12-08T10:00:00.625915+00:00",
+     "durationSeconds": 604800,
+     "tone": "ok"
+    }
+   ],
+   "balances": [],
+   "details": [
+    {
+     "id": "extra_usage",
+     "label": "Extra usage",
+     "value": "Disabled"
+    }
+   ]
+  },
+  "successfulAt": "2026-12-04T15:53:38.716Z"
+ },
+ {
+  "id": "codex:f1d4dc42-64ac-4011-80fd-b44b9c60407a",
+  "sourceId": "codex",
+  "sourceLabel": "Codex",
+  "fetchedAt": "2026-12-04T15:53:42.876Z",
+  "report": {
+   "status": "available",
+   "planLabel": "plus",
+   "windows": [
+    {
+     "id": "five_hour",
+     "label": "5-hour",
+     "shortLabel": "5h",
+     "summary": true,
+     "usedPct": 34,
+     "remainingPct": 66,
+     "resetsAt": "2026-12-04T19:21:22.000Z",
+     "durationSeconds": 18000,
+     "tone": "ok"
+    },
+    {
+     "id": "weekly",
+     "label": "Weekly",
+     "shortLabel": "wk",
+     "summary": true,
+     "usedPct": 56,
+     "remainingPct": 44,
+     "resetsAt": "2026-12-10T07:45:09.000Z",
+     "durationSeconds": 604800,
+     "tone": "ok"
+    }
+   ],
+   "balances": [
+    {
+     "id": "credits",
+     "label": "Credits",
+     "remaining": 0,
+     "unit": "credits",
+     "tone": "danger"
+    }
+   ],
+   "details": []
+  },
+  "successfulAt": "2026-12-04T15:53:42.876Z"
+ },
+ {
+  "id": "copilot:default",
+  "sourceId": "copilot",
+  "sourceLabel": "GitHub Copilot",
+  "fetchedAt": "2026-12-04T15:53:38.436Z",
+  "report": {
+   "status": "available",
+   "planLabel": "individual",
+   "windows": [
+    {
+     "id": "premium_interactions",
+     "label": "Premium requests",
+     "usedPct": 100,
+     "remainingPct": 0,
+     "resetsAt": "2027-01-01T00:00:00.000Z"
+    }
+   ],
+   "balances": [],
+   "details": [
+    {
+     "id": "reset",
+     "label": "Quota reset",
+     "value": "2027-01-01"
+    },
+    {
+     "id": "premium_remaining",
+     "label": "Premium requests remaining",
+     "value": "0 / 0"
+    }
+   ]
+  },
+  "successfulAt": "2026-12-04T15:53:38.919Z",
+  "defaultEnabled": false
+ }
+]
