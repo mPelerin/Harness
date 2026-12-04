@@ -1,0 +1,195 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Retour de mission · PoC Paseo</title>
+  <style>
+    :root { color-scheme: light dark; font: 15px/1.5 system-ui, sans-serif; }
+    main { padding: .8rem 1rem; }
+    h1 { margin: 0; font-size: 1.15rem; }
+    p { margin: .5rem 0; }
+    button { font: inherit; margin: .2rem .4rem .2rem 0; padding: .35rem .65rem; }
+    #marker { overflow-wrap: anywhere; }
+  </style>
+</head>
+<body>
+<main>
+  <h1>Retour de mission · PoC Paseo</h1>
+  <p id="status" role="status">Connexion au fil de test…</p>
+  <p id="marker"></p>
+  <button id="refresh" type="button" disabled>Actualiser</button>
+  <button id="send" type="button" hidden>Essayer l’envoi dans le fil</button>
+</main>
+<script>
+(() => {
+  const status = document.getElementById('status');
+  const marker = document.getElementById('marker');
+  const refresh = document.getElementById('refresh');
+  const send = document.getElementById('send');
+  const requests = new Map();
+  let nextId = 0;
+  let transport;
+  let mission;
+  let busy = false;
+  let disposed = false;
+  let poll;
+
+  function notify(method, params = {}) {
+    window.parent.postMessage({ jsonrpc: '2.0', method, params }, '*');
+  }
+
+  function rpc(method, params) {
+    return new Promise((resolve, reject) => {
+      const id = ++nextId;
+      const timer = setTimeout(() => {
+        requests.delete(id);
+        reject(new Error('Le pont ne répond pas.'));
+      }, 5000);
+      requests.set(id, { resolve, reject, timer });
+      window.parent.postMessage({ jsonrpc: '2.0', id, method, params }, '*');
+    });
+  }
+
+  function cleanup() {
+    disposed = true;
+    clearTimeout(poll);
+    for (const { timer, reject } of requests.values()) {
+      clearTimeout(timer);
+      reject(new Error('Le composant a été fermé.'));
+    }
+    requests.clear();
+  }
+
+  function render() {
+    const delivery = {
+      available: 'Résultat disponible.',
+      reserved: 'Tentative déjà engagée. Vérifie le fil pour observer le résultat.',
+      accepted: 'Le pont a répondu. Vérifie le message affiché dans le fil.',
+      uncertain: 'Réponse de remise incertaine. Vérifie le fil.',
+    };
+    status.textContent = mission.state === 'pending' ? 'Mission synthétique en cours…' : delivery[mission.delivery];
+    if (mission.visibilityAtSend) {
+      status.textContent += mission.visibilityAtSend === 'hidden' ? ' Vue masquée lors de la tentative.' : ' Vue visible lors de la tentative.';
+    }
+    marker.textContent = mission.marker || '';
+    refresh.disabled = false;
+    send.hidden = mission.state !== 'completed' || mission.delivery !== 'available' || mission.automatic;
+  }
+
+  async function callTool(name, arguments_) {
+    const result = transport === 'mcp-apps'
+      ? await rpc('tools/call', { name, arguments: arguments_ })
+      : await window.openai.callTool(name, arguments_);
+    if (result?.isError || !result?.structuredContent) {
+      throw new Error(result?.content?.[0]?.text || 'Réponse de l’outil indisponible.');
+    }
+    return result.structuredContent;
+  }
+
+  async function publishOnce() {
+    if (mission.channel === 'sendFollowUpMessage' && typeof window.openai?.sendFollowUpMessage !== 'function') {
+      throw new Error('Cet hôte ne fournit pas sendFollowUpMessage.');
+    }
+    if (mission.channel === 'ui/message' && transport !== 'mcp-apps') {
+      throw new Error('Cet hôte ne fournit pas le pont MCP Apps.');
+    }
+    const { missionId, channel } = mission;
+    const claim = await callTool('mission_test_reserver', { missionId });
+    if (disposed) return;
+    mission.delivery = 'reserved';
+    render();
+    const visibilityAtSend = document.visibilityState === 'visible' ? 'visible' : 'hidden';
+    const message = 'Résultat synthétique Paseo — ' + claim.marker;
+    let result = 'accepted';
+    try {
+      if (channel === 'ui/message') {
+        const reply = await rpc('ui/message', { role: 'user', content: [{ type: 'text', text: message }] });
+        if (reply?.isError) result = 'uncertain';
+      } else {
+        await window.openai.sendFollowUpMessage({ prompt: message, scrollToBottom: false });
+      }
+    } catch {
+      result = 'uncertain';
+    }
+    if (disposed) return;
+    const feedback = await callTool('mission_test_confirmer', {
+      missionId, reservation: claim.reservation, result, visibilityAtSend,
+    });
+    mission.delivery = feedback.delivery;
+    mission.visibilityAtSend = visibilityAtSend;
+    render();
+  }
+
+  async function update(manualSend = false) {
+    if (busy || disposed || !transport || !mission) return;
+    busy = true;
+    clearTimeout(poll);
+    try {
+      const view = await callTool('mission_test_etat', { missionId: mission.missionId });
+      if (disposed) return;
+      mission = view;
+      render();
+      if (mission.state === 'completed' && mission.delivery === 'available' && (mission.automatic || manualSend)) {
+        await publishOnce();
+      }
+      if (mission.state === 'pending') poll = setTimeout(update, 3000);
+    } catch (error) {
+      if (!disposed) status.textContent = error.message;
+    } finally {
+      busy = false;
+    }
+  }
+
+  function receive(view) {
+    if (!view?.missionId || mission || disposed) return;
+    mission = view;
+    render();
+    void update();
+  }
+
+  window.addEventListener('message', (event) => {
+    if (event.source !== window.parent || event.data?.jsonrpc !== '2.0') return;
+    const { id, method, params, error, result } = event.data;
+    if (method === 'ui/resource-teardown') {
+      window.parent.postMessage({ jsonrpc: '2.0', id, result: {} }, '*');
+      cleanup();
+    } else if (method === 'ui/notifications/tool-result') {
+      receive(params?.structuredContent);
+    } else if (requests.has(id)) {
+      const waiting = requests.get(id);
+      requests.delete(id);
+      clearTimeout(waiting.timer);
+      if (error) waiting.reject(new Error(error.message));
+      else waiting.resolve(result);
+    }
+  });
+  refresh.addEventListener('click', () => void update());
+  send.addEventListener('click', () => void update(true));
+  document.addEventListener('visibilitychange', () => void update());
+
+  void (async () => {
+    try {
+      await rpc('ui/initialize', {
+        protocolVersion: '2026-01-26', appInfo: { name: 'Paseo Phase 06', version: '0.1.0' },
+        appCapabilities: {},
+      });
+      if (disposed) return;
+      transport = 'mcp-apps';
+      notify('ui/notifications/initialized');
+      if (mission) void update();
+    } catch (error) {
+      if (disposed) return;
+      if (typeof window.openai?.callTool === 'function') {
+        transport = 'openai';
+        receive(window.openai.toolOutput?.structuredContent ?? window.openai.toolOutput);
+        if (mission) void update();
+      } else {
+        status.textContent = error.message;
+      }
+    }
+  })();
+})();
+</script>
+</body>
+</html>

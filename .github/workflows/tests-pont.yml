@@ -1,0 +1,32 @@
+name: Tests du pont isolé
+
+on:
+  push:
+    branches: [preprod, phase06/lot2-pont-isole]
+    paths: ['poc-restitution/**', '.github/workflows/tests-pont.yml']
+  pull_request:
+    branches: [preprod]
+    paths: ['poc-restitution/**', '.github/workflows/tests-pont.yml']
+
+permissions:
+  contents: read
+
+jobs:
+  tests-pont:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '22.22.1'
+      - name: Tester avec les doublures et sans réseau externe
+        working-directory: poc-restitution
+        shell: bash
+        run: |
+          sudo --non-interactive unshare --net -- sh -eu -c '
+            ip link set lo up
+            exec sudo --non-interactive -u "$1" -- env -i PATH="$2" HOME="$3" node --test
+          ' sh "$(id -un)" "$PATH" "$RUNNER_TEMP"
