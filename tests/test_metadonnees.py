@@ -402,6 +402,39 @@ class DroitsDuFichierTest(NoteJetable):
         self.assertEqual(os.stat(self.note).st_mode & 0o777, 0o664)
 
 
+@unittest.skipUnless(shutil.which("setfacl") and shutil.which("getfacl"), "setfacl ou getfacl absent de la machine")
+class ListesDeDroitsTest(NoteJetable):
+    """Les listes de droits POSIX, lues par les outils de la machine, avant et après remplacement."""
+
+    def setfacl(self, *arguments):
+        resultat = subprocess.run(["setfacl", *arguments], capture_output=True, text=True)
+        if resultat.returncode:
+            self.skipTest(f"setfacl refusé sur ce système de fichiers : {resultat.stderr.strip()}")
+
+    def droits(self):
+        acl = subprocess.run(["getfacl", "-cnp", str(self.note)], check=True, capture_output=True, text=True).stdout
+        return os.stat(self.note).st_mode & 0o7777, acl
+
+    def remplacer(self):
+        avant, inode = self.droits(), self.note.stat().st_ino
+        self.assertTrue(self.init()["ecrit"])
+        self.assertNotEqual(self.note.stat().st_ino, inode)  # c'est bien un remplaçant
+        self.assertEqual(self.droits(), avant)
+
+    def test_acl_et_mode_de_l_original_conserves(self):
+        self.note.chmod(0o640)
+        self.setfacl("-m", "u:65534:rw", str(self.note))
+        self.setfacl("-d", "-m", "u:65533:rwx", str(self.note.parent))
+        self.assertIn("user:65534:rw-", self.droits()[1])
+        self.remplacer()
+
+    def test_note_sans_acl_ne_recoit_pas_les_droits_par_defaut_du_dossier(self):
+        self.note.chmod(0o640)
+        self.setfacl("-d", "-m", "u:65533:rwx", str(self.note.parent))  # posés après la création de la note
+        self.assertNotIn("user:65533", self.droits()[1])
+        self.remplacer()
+
+
 class AssociationTest(NoteJetable):
     def setUp(self):
         super().setUp()

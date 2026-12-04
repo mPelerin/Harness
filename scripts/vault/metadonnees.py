@@ -10,6 +10,7 @@ FICHIER_AUTORITE = "autorisations.json"
 SECRET = "secret-fils"
 VERROU = ".harness.verrou"
 ATELIER = ".harness-tmp"
+ACL = "system.posix_acl_access"
 IDENTITE_ALTEREE = ("harness_id supprimé ou modifié dans une note déjà initialisée. Rien n'est restauré "
                     "automatiquement : retrouvez la bonne version de la note dans l'historique LiveSync.")
 IDENTITE_INCONNUE = ("harness_id présent dans la note mais non confirmé par cette autorité : jamais adopté ni "
@@ -476,9 +477,16 @@ def _copier_droits(fd, nom, vers):
     except OSError as erreur:
         raise Conflit(f"{nom} a changé pendant l'opération ({erreur.strerror})") from erreur
     try:
+        attributs = os.listxattr(origine) if hasattr(os, "listxattr") else ()
+        if ACL not in attributs and hasattr(os, "removexattr"):
+            try:  # le remplaçant a pu hériter des droits par défaut du dossier
+                os.removexattr(vers, ACL)
+            except OSError as erreur:
+                if erreur.errno not in (errno.ENODATA, errno.ENOTSUP):
+                    raise
         os.fchmod(vers, stat.S_IMODE(os.fstat(origine).st_mode))
-        for attribut in os.listxattr(origine) if hasattr(os, "listxattr") else ():
-            if attribut == "system.posix_acl_access" or attribut.startswith("user."):
+        for attribut in attributs:
+            if attribut == ACL or attribut.startswith("user."):
                 os.setxattr(vers, attribut, os.getxattr(origine, attribut))
     finally:
         os.close(origine)

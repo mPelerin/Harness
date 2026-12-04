@@ -124,6 +124,6 @@ Seules les formes simples de l'en-tête sont comprises pour les clés `harness_`
 
 Un nom de dossier avec une espace insécable, un emoji composé ou à sélecteur de variation, ou un mélange latin et grec est refusé.
 
-Le remplacement garde le mode, les droits étendus (ACL) et les attributs du fichier. Le propriétaire devient le compte qui écrit.
+Le remplacement garde le mode, les droits étendus (ACL) et les attributs du fichier. Une note sans ACL n'en reçoit pas des droits par défaut du dossier. Le propriétaire devient le compte qui écrit.
 
 Entre deux opérations, la substitution d'une racine par un autre vrai dossier n'est repérée que par le `harness_id` de sa note.
