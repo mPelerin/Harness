@@ -48,7 +48,7 @@ while [ "$#" -gt 0 ]; do
       [ "$#" -ge 2 ] || { echo "Option $1 sans valeur." >&2; exit 2; }
       if [ "$1" = "--profil" ]; then
         PROFIL_ID="$2"
-        [ "$2" = "autre" ] || TECHNO_DEMANDEE=(--techno "$2")
+        TECHNO_DEMANDEE=(--techno "$2")
       else
         QUALIF+=("$1" "$2")
       fi
@@ -123,7 +123,8 @@ fi
 TECHNO=()
 if [ -n "$PROFIL_ID" ]; then
   profils questions "$PROFIL_ID" >/dev/null   # arrêt ici si le profil est inconnu
-  [ "$PROFIL_ID" = "autre" ] || TECHNO=(--techno "$PROFIL_ID")
+  # Un choix tapé s'écrit toujours, "autre" compris : il prime sur PROFIL_TECHNO_DEFAUT.
+  if [ "${#TECHNO_DEMANDEE[@]}" -gt 0 ] || [ "$PROFIL_ID" != "autre" ]; then TECHNO=(--techno "$PROFIL_ID"); fi
 fi
 
 # Ouvre la mémoire du projet et enregistre les choix. "completer" ajoute les notes manquantes.

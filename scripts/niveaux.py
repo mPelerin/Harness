@@ -257,10 +257,12 @@ def preparer(actuel, demandes):
             v = union(actuel[cle] or [], demande)
             if v == actuel[cle]:
                 continue
-        elif actuel[cle] == demande:
+        elif actuel[cle] == demande or (cle, demande) == ("harness_techno", "autre") \
+                and str(actuel[cle]).startswith("autre:"):
             continue
-        elif actuel[cle] is None or (cle == "harness_mobile" and actuel[cle] == "a-qualifier"):
-            v = demande
+        elif actuel[cle] is None or (cle, actuel[cle]) == ("harness_mobile", "a-qualifier") \
+                or (cle, actuel[cle]) == ("harness_techno", "autre") and demande.startswith("autre:"):
+            v = demande  # vide, ou resté à préciser
         else:
             conflits.append(f"{cle} : {rendu(cle, actuel[cle])} conservé, {rendu(cle, demande)} demandé.")
             continue

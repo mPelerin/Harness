@@ -66,6 +66,31 @@ class NouveauProjetTest(VaultAvecOutils):
         self.assertIn("déjà à jour", self.nouveau_projet("essai", "--profil", "autre:rust", "--niveau", "light"))
         self.assertEqual(arbre(self.vault), avant)
 
+    def test_le_profil_neutre_demande_prime_sur_le_defaut_de_l_instance(self):
+        self.conf.write_text("PROFIL_TECHNO_DEFAUT=nextjs\n", encoding="utf-8")
+        self.nouveau_projet("essai", "--profil", "autre")
+        self.assertEqual(self.meta("essai")["techno"], "autre")
+        self.assertFalse((self.vault / "essai/code").exists())
+        avant = arbre(self.vault)
+        for arguments in (["essai", "--profil", "autre"], ["essai"]):
+            self.assertIn("déjà à jour", self.nouveau_projet(*arguments))
+        self.assertEqual(arbre(self.vault), avant)
+        # La technologie se précise ensuite, et "autre" reste alors un rappel compatible.
+        r = subprocess.run([sys.executable, str(RACINE / "scripts/niveaux.py"), "qualifier",
+                            str(self.vault / "essai"), "--techno", "autre:rust"],
+                           env=self.env, capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(self.meta("essai")["techno"], "autre:rust")
+        self.assertIn("déjà à jour", self.nouveau_projet("essai", "--profil", "autre"))
+        self.assertEqual(self.meta("essai")["techno"], "autre:rust")
+
+    def test_le_profil_neutre_remplit_une_techno_restee_vide(self):
+        self.nouveau_projet("essai")
+        self.conf.write_text("PROFIL_TECHNO_DEFAUT=nextjs\n", encoding="utf-8")
+        self.nouveau_projet("essai", "--profil", "autre")
+        self.assertEqual(self.meta("essai")["techno"], "autre")
+        self.assertFalse((self.vault / "essai/code").exists())
+
     def test_profil_de_demonstration_complet_puis_deja_a_jour(self):
         sortie = self.nouveau_projet("essai", "--profil", "python-api", "--risque", "authentification")
         self.assertIn("OK : projet créé", sortie)
