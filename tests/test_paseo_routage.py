@@ -149,4 +149,62 @@ class CasBrief(unittest.TestCase):
                 r=call('paseo-crochet.py',data={'tool_name':'Bash','tool_input':{'command':wrapper.format(argument)}})
                 self.assertEqual(r.stdout.strip(),'erreur',wrapper.format(argument))
 
+
+class RegressionB1(CasBrief):
+    def test_catalogue_forge(self):
+        for options in ('not-medium', {'medium':False}, None):
+            f=Path(self.tmp.name)/'catalogue'; f.write_text(json.dumps([{'id':'gpt-6.1-terra','thinkingOptionIds':options}]))
+            r=call('paseo-controle-lancement.py','lancement','--role','dev','--provider','codex','--model','gpt-6.1-terra','--thinking','medium','--mode','auto','--catalogue',str(f))
+            self.assertEqual(r.returncode,1); self.assertIn('catalogue',r.stderr)
+        f.write_text('null')
+        r=call('paseo-controle-lancement.py','lancement','--role','dev','--provider','codex','--model','gpt-6.1-terra','--thinking','medium','--mode','auto','--catalogue',str(f))
+        self.assertEqual(r.returncode,1); self.assertNotIn('Traceback',r.stderr)
+
+    def test_mcp(self):
+        for nom, entree in [('create_agent',{'model':'gpt-6.2-astra'}),('set_agent_mode',{'mode':'bypassPermissions'}),('create_schedule',{'config':{'provider_id':'claude-opus-5-5'}})]:
+            r=call('paseo-crochet.py',data={'tool_name':'mcp__paseo__'+nom,'tool_input':entree})
+            self.assertEqual(r.stdout.strip(),'erreur')
+
+    def test_statut_et_structure(self):
+        obj={'provider':'claude','status':'unavailable','windows':[{'label':'5h','used_percent':30}]}
+        self.assertEqual(self.etat(obj)['claude']['bande'],'inconnu')
+        obj['status']='ok'; self.assertEqual(self.etat(obj)['claude']['pression'],30)
+        for doc in ({'providers':None}, None, 2):
+            r=call('paseo-routage.py','etat',data=doc) if doc is not None else call('paseo-routage.py','etat',data={'providers':None})
+            self.assertEqual(r.returncode,1); self.assertNotIn('Traceback',r.stderr)
+        doc=usage(10,20); doc[0]['report']['windows'][0]['usedPct']=10**400
+        self.assertEqual(self.etat(doc)['claude']['bande'],'inconnu')
+        doc[0]['sourceId']=[]; self.assertEqual(self.etat(doc)['codex']['pression'],20)
+        doc=usage(10,20); doc[0]['report']['windows'][0]['id']=[]
+        self.assertEqual(self.etat(doc)['claude']['bande'],'inconnu')
+
+    def test_duree_et_bornes(self):
+        doc=usage(80,10); w=doc[0]['report']['windows'][0]
+        w.update(id='weekly_5h',durationSeconds=604800,resetsAt='2026-12-04T12:20:00Z')
+        self.assertEqual(self.etat(doc,'--maintenant','2026-12-04T12:00:00Z')['claude']['pression'],80)
+        w.update(id='session',durationSeconds=18000)
+        self.assertEqual(self.etat(doc,'--maintenant','2026-12-04T12:00:00Z')['claude']['pression'],40)
+        w['resetsAt']='2026-12-04T12:20:01Z'
+        self.assertEqual(self.etat(doc,'--maintenant','2026-12-04T12:00:00Z')['claude']['pression'],80)
+        self.assertEqual(self.choix(usage(42,40))[1]['fournisseur'],'claude')
+        doc=usage(10,20);doc[0]['report']['windows'].append({'id':'particulier','scope':{'type':'model'},'usedPct':99})
+        self.assertEqual(self.etat(doc)['claude']['pression'],10)
+
+    def test_complexite_modes_et_revue(self):
+        self.assertEqual(self.lancement('claude','claude-haiku-5-5',extra=['--complexite','haute']).returncode,1)
+        self.assertEqual(self.lancement('claude','claude-sonnet-5-5',role='revue',mode='auto').returncode,1)
+        self.assertEqual(self.lancement('claude','claude-sonnet-5-5',role='re-revue',mode='plan').returncode,0)
+        self.assertEqual(self.lancement('codex','gpt-6.2-sol',role='revue',mode='plan').returncode,1)
+        for codeur,model in [('codex','claude-sonnet-5-5'),('claude','gpt-6.2-sol')]:
+            self.f.write_text(json.dumps(usage(10,20)))
+            r=call('paseo-routage.py','choisir','--role','re-revue','--codeur',codeur,'--usage',str(self.f))
+            self.assertEqual(r.returncode,0); self.assertEqual(json.loads(r.stdout)['modele'],model)
+
+    def test_urgence(self):
+        self.assertEqual(self.choix(usage(10,90),'--complexite','haute')[0].returncode,3)
+        r,o=self.choix(usage(10,90),'--complexite','haute','--urgence-extreme-autorisee')
+        self.assertEqual((o['modele'],o['effort']),('claude-sonnet-5-5','medium'));self.assertIn('urgence',o['raison'])
+        self.assertEqual(self.choix(usage(10,20),'--complexite','haute','--urgence-extreme-autorisee')[1]['modele'],'gpt-6.1-terra')
+        self.assertEqual(self.choix(usage(None,90),'--complexite','haute','--urgence-extreme-autorisee')[0].returncode,3)
+
 if __name__ == '__main__': unittest.main()

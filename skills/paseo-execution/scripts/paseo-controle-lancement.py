@@ -14,7 +14,7 @@ def main():
     p = argparse.ArgumentParser(); s = p.add_subparsers(dest='cmd', required=True)
     l = s.add_parser('lancement')
     for opt in ('role', 'provider', 'model', 'thinking', 'mode'): l.add_argument('--'+opt, required=True)
-    l.add_argument('--catalogue'); l.add_argument('--urgence-extreme-autorisee', action='store_true')
+    l.add_argument('--complexite', choices=('faible','normale','haute'), default='normale'); l.add_argument('--catalogue'); l.add_argument('--urgence-extreme-autorisee', action='store_true')
     r = s.add_parser('runtime')
     for opt in ('attendu-provider', 'attendu-model', 'attendu-thinking', 'agent'): r.add_argument('--'+opt, required=True)
     a = p.parse_args()
@@ -32,15 +32,18 @@ def main():
         if a.provider not in MODELES or a.model not in MODELES[a.provider]: return refuse('modèle ou fournisseur interdit')
         if a.role not in ('dev','correction','revue','re-revue'): return refuse('rôle invalide')
         if a.role in ('dev','correction'):
+            if a.model == 'claude-haiku-5-5' and a.complexite == 'haute': return refuse('Haiku interdit en complexité haute')
             if a.model in ('claude-sonnet-5-5','gpt-6.2-sol') and not a.urgence_extreme_autorisee: return refuse('urgence extrême non autorisée')
             efforts = {'claude-haiku-5-5':('low','medium'), 'gpt-6.1-terra':('medium','high'), 'claude-sonnet-5-5':('medium',), 'gpt-6.2-sol':('medium',)}
             if a.thinking not in efforts[a.model]: return refuse('effort interdit')
-        elif a.model not in ('claude-sonnet-5-5','gpt-6.2-sol') or a.thinking != 'medium': return refuse('modèle ou effort de revue interdit')
+        else:
+            if a.model not in ('claude-sonnet-5-5','gpt-6.2-sol') or a.thinking != 'medium': return refuse('modèle ou effort de revue interdit')
+            if mode not in ({'plan', 'default'} if a.provider == 'claude' else {'auto', 'auto-review'}): return refuse('mode de revue interdit')
         if not a.catalogue: return refuse('catalogue absent : effort non vérifié')
         with open(a.catalogue, encoding='utf-8') as f: catalogue = json.load(f)
-        models = catalogue if isinstance(catalogue, list) else catalogue.get('models', [])
-        if not isinstance(models, list): return refuse('catalogue illisible')
-        if not any(isinstance(m, dict) and m.get('id') == a.model and a.thinking in m.get('thinkingOptionIds', []) for m in models): return refuse('modèle ou effort absent du catalogue')
+        models = catalogue if isinstance(catalogue, list) else catalogue.get('models') if isinstance(catalogue, dict) else None
+        if not isinstance(models, list) or not all(isinstance(m, dict) and isinstance(m.get('id'), str) and isinstance(m.get('thinkingOptionIds'), list) and all(isinstance(x, str) for x in m['thinkingOptionIds']) for m in models): return refuse('catalogue illisible')
+        if not any(m['id'] == a.model and a.thinking in m['thinkingOptionIds'] for m in models): return refuse('modèle ou effort absent du catalogue')
         print('lancement conforme'); return 0
     except (OSError, ValueError, TypeError) as exc: return refuse('contrôle impossible : '+str(exc))
 

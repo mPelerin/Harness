@@ -22,17 +22,18 @@ def etats(documents, maintenant, cours):
     valeurs = {p: [] for p in FOURNISSEURS}
     invalide = set()
     for doc in documents:
-        entries = doc if isinstance(doc, list) else doc.get('providers', []) if isinstance(doc, dict) else []
+        entries = doc if isinstance(doc, list) else [doc] if isinstance(doc, dict) and 'provider' in doc else doc.get('providers') if isinstance(doc, dict) else None
         if isinstance(entries, dict):
             entries = [dict(v, provider=k) for k, v in entries.items() if isinstance(v, dict)]
+        if not isinstance(entries, list): raise ValueError('structure usage illisible')
         for item in entries:
             if not isinstance(item, dict):
                 continue
             p = item.get('sourceId', item.get('provider'))
-            if p not in valeurs:
+            if not isinstance(p, str) or p not in valeurs:
                 continue
             report = item.get('report', item)
-            if not isinstance(report, dict) or ('report' in item and report.get('status') != 'available'):
+            if not isinstance(report, dict) or ('report' in item and report.get('status') != 'available') or ('report' not in item and 'status' in report and report['status'] not in ('available', 'ok')):
                 invalide.add(p); continue
             windows = report.get('windows')
             if not isinstance(windows, list):
@@ -44,14 +45,18 @@ def etats(documents, maintenant, cours):
                 scope = w.get('scope', w.get('model'))
                 if scope and (isinstance(scope, dict) and (scope.get('model') or scope.get('type') in ('model', 'model-specific')) or isinstance(scope, str) and scope.lower() not in ('account', 'compte', 'global')):
                     continue
-                nom = str(w.get('id', w.get('label', '')))
+                nom = w.get('id', w.get('label', ''))
+                if not isinstance(nom, str):
+                    invalide.add(p); continue
                 if any(x in nom.lower() for x in ('opus', 'sonnet', 'haiku', 'model:')):
                     continue
                 n = w.get('usedPct', w.get('used_percent'))
-                if isinstance(n, bool) or not isinstance(n, (int, float)) or not math.isfinite(n) or not 0 <= n <= 100:
+                if isinstance(n, bool) or not isinstance(n, (int, float)) or not 0 <= n <= 100 or not math.isfinite(n):
                     invalide.add(p); continue
                 reset = date(w.get('resetsAt', w.get('resets_at')))
-                if any(x in nom.lower() for x in ('5h', '5 h', '5-hour', 'five_hour')) and reset and dt.timedelta(0) <= reset - maintenant <= dt.timedelta(minutes=20):
+                duree = w.get('durationSeconds')
+                cinq_heures = duree == 18000 if 'durationSeconds' in w else nom.strip().lower() in ('five_hour', '5h', 'session', 'current session')
+                if cinq_heures and reset and dt.timedelta(0) <= reset - maintenant <= dt.timedelta(minutes=20):
                     n /= 2
                 compte.append((n, nom))
             if not compte:
@@ -90,7 +95,13 @@ def main():
         review = a.role in ('revue', 're-revue')
         if review and not a.codeur: raise ValueError('codeur requis pour la revue')
         possible = [p for p in FOURNISSEURS if state[p]['bande'] not in ('inconnu','bascule') and (state[p]['bande'] != 'reserve-prioritaire' or a.priorite == 'prioritaire')]
-        if not review and a.complexite == 'haute': possible = [p for p in possible if p == 'codex']
+        urgence = False
+        if not review and a.complexite == 'haute':
+            ordinaires = [p for p in possible if p == 'codex']
+            if not ordinaires and a.urgence_extreme_autorisee and possible:
+                urgence = True
+            else:
+                possible = ordinaires
         if not possible:
             print(json.dumps({'erreur':'aucun fournisseur éligible : arbitrage humain', 'etat':state}, ensure_ascii=False)); return 3
         if review:
@@ -104,10 +115,11 @@ def main():
                 x,y = possible
                 diff = state[x]['pression'] - state[y]['pression']
                 p = min(possible, key=lambda q:(cours[q], q)) if abs(diff) <= 2 else min(possible, key=lambda q:state[q]['pression'])
-            model = 'claude-haiku-5-5' if p == 'claude' else 'gpt-6.1-terra'
+            model = ('claude-sonnet-5-5' if p == 'claude' else 'gpt-6.2-sol') if urgence else ('claude-haiku-5-5' if p == 'claude' else 'gpt-6.1-terra')
             effort = ('low' if a.complexite == 'faible' else 'medium') if p == 'claude' else ('high' if a.complexite == 'haute' else 'medium')
+            if urgence: effort = 'medium'
             independance = None
-        print(json.dumps({'fournisseur':p,'modele':model,'effort':effort,'mode_conseille':'auto' if p == 'claude' else 'auto-review','raison':'quota éligible et rôle compatible','independance_fournisseur':independance,'etat':state}, ensure_ascii=False)); return 0
+        print(json.dumps({'fournisseur':p,'modele':model,'effort':effort,'mode_conseille':('plan' if review else 'auto') if p == 'claude' else 'auto-review','raison':'urgence extrême : aucun exécutant ordinaire éligible' if urgence else 'quota éligible et rôle compatible','independance_fournisseur':independance,'etat':state}, ensure_ascii=False)); return 0
     except (OSError, ValueError, TypeError, json.JSONDecodeError) as exc:
         print(str(exc), file=sys.stderr); return 1
 

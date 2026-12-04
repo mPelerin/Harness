@@ -151,3 +151,13 @@ mention "aucun benchmark séquentiel". Les approbations humaines sont comptées 
   prennent des arguments, jamais `eval` ni `bash -c`.
 - Un second cycle de correction sans l'accord de l'utilisateur. Afficher un secret.
 - Un terminal par agent. Une seconde table de modèles.
+
+Les appels qui ne passent pas par un hôte ayant installé le crochet, notamment le terminal Hermès, ne sont pas filtrés ; seul `paseo-controle-lancement.py` avant lancement les couvre, par procédure du pilote, pas par contrainte technique.
+
+Le pilote applique le plafond de deux tickets simultanés : le routeur ne le contrôle pas. Avant chaque
+`paseo send` vers une session reprise, le pilote appelle aussi `paseo-controle-lancement.py lancement`
+avec la complexité, puis vérifie le runtime. En urgence extrême explicitement autorisée, si aucun
+exécutant ordinaire n'est éligible, le routeur peut proposer Sonnet ou Sol medium ; le pilote transmet
+le même drapeau au contrôle et choisit la revue croisée selon le fournisseur du codeur.
+Le contrôle vérifie le nom du mode demandé pour la revue ; la lecture seule effective est vérifiée
+par le contrôle Git avant et après la revue, pas par une contrainte du fournisseur.

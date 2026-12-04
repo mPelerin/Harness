@@ -107,3 +107,5 @@ délégué jetable qu'un lancement est refusé et qu'une consultation passe. Le 
 
 `site/*.html` du moteur garde des liens vers l'adresse du dépôt public sur GitHub. Présents avant ce lot, non
 modifiés : c'est l'adresse publique du dépôt lui-même, pas une donnée de l'instance.
+
+Les appels qui ne passent pas par un hôte ayant installé le crochet, notamment le terminal Hermès, ne sont pas filtrés ; seul `paseo-controle-lancement.py` avant lancement les couvre, par procédure du pilote, pas par contrainte technique.

@@ -6,8 +6,8 @@
 | dev, correction | gpt-6.1-terra | codex | medium, high | auto-review ou défaut | high pour complexité haute |
 | dev, correction | claude-sonnet-5-5 | claude | medium | auto | urgence extrême autorisée explicitement |
 | dev, correction | gpt-6.2-sol | codex | medium | auto-review ou défaut | urgence extrême autorisée explicitement |
-| revue, re-revue | claude-sonnet-5-5 | claude | medium | auto | lecture seule |
-| revue, re-revue | gpt-6.2-sol | codex | medium | auto-review ou défaut | lecture seule |
+| revue, re-revue | claude-sonnet-5-5 | claude | medium | plan ou default | lecture seule |
+| revue, re-revue | gpt-6.2-sol | codex | medium | auto ou auto-review | lecture seule |
 
 Opus et Astra sont interdits, ainsi que tout mode contenant bypass ou full access. Le catalogue
 `paseo provider models` doit confirmer le modèle et l'effort : sans catalogue, refus.
@@ -36,3 +36,5 @@ problème ; ensuite, l'orchestrateur arbitre et conserve les blocages regroupés
 Le secours conserve la lecture seule et les restrictions de modèles. Si aucun fournisseur n'est
 éligible, demander un arbitrage humain. Le crochet ne voit pas le rôle : les autres règles sont
 vérifiées par `paseo-controle-lancement.py`, y compris le runtime après lancement.
+
+Le contrôle vérifie le nom du mode demandé ; la lecture seule effective est vérifiée par le contrôle Git avant et après la revue, pas par une contrainte du fournisseur. Le pilote applique la limite de deux tickets ; le routeur ne la contrôle pas. En urgence extrême autorisée, Sonnet ou Sol medium ne sont candidats que si aucun exécutant ordinaire n’est éligible ; leur revue croisée suit leur fournisseur. Avant un envoi à une session reprise, refaire le contrôle de lancement et vérifier le runtime.

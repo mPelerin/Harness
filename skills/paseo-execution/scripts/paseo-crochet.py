@@ -186,6 +186,22 @@ def simple(mots, profondeur):
             i += 1                      # la durée
 
 
+def interdit(cle, valeur):
+    cle = cle.lower().replace("-", "_")
+    if not isinstance(valeur, str):
+        return False
+    v = valeur.lower().replace("_", "-").replace(" ", "-")
+    return (("model" in cle or "provider" in cle or "fournisseur" in cle) and any(x in v for x in ("opus", "astra"))) or ("mode" in cle and ("bypass" in v or "full-access" in v))
+
+
+def champs_interdits(obj):
+    if isinstance(obj, dict):
+        return any(isinstance(k, str) and interdit(k, v) or champs_interdits(v) for k, v in obj.items())
+    if isinstance(obj, list):
+        return any(champs_interdits(v) for v in obj)
+    return False
+
+
 def classer(donnees):
     if not isinstance(donnees, dict):
         return "erreur"
@@ -195,6 +211,8 @@ def classer(donnees):
     bas = outil.lower()
     if bas.startswith("mcp__") and "paseo" in bas:
         nom = bas.rsplit("__", 1)[-1]
+        if nom not in LECTURE_MCP and champs_interdits(entree):
+            return "erreur"
         return "lecture" if nom in LECTURE_MCP else "lancement" if nom in LANCEMENT_MCP else "action"
     if "command" not in entree:
         return "erreur" if bas in SHELL_OUTILS else "lecture"
@@ -215,8 +233,7 @@ def classer(donnees):
             cle, sep, valeur = mot.partition("=")
             if cle in ("--model", "--provider", "--mode"):
                 valeur = valeur if sep else (c[i + 1] if i + 1 < len(c) else "")
-                v = valeur.lower().replace("_", "-").replace(" ", "-")
-                if (cle in ("--model", "--provider") and any(x in v for x in ("opus", "astra"))) or (cle == "--mode" and ("bypass" in v or "full-access" in v)):
+                if interdit(cle, valeur):
                     return "erreur"
     classes = [classe_paseo(c[1:]) for c in liste if c and os.path.basename(c[0]) == "paseo"]
     return max(classes, key=RANG.get, default="lecture")
