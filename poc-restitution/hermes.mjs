@@ -21,6 +21,13 @@ export class ErreurHermes extends Error {
   }
 }
 
+// Seul output est recopié vers ChatGPT : s'il contient la clé, la réponse entière est refusée.
+// shortcut: seule la valeur exacte est reconnue, découpée ou encodée elle passe ; seul un confinement côté Hermès fermerait ce cas.
+function sansCle(corps, cle) {
+  if (typeof corps?.output === 'string' && corps.output.includes(cle)) throw new Error();
+  return corps;
+}
+
 function lecteurs(lire) {
   return {
     async suivre(runId) {
@@ -48,7 +55,7 @@ export function hermesReel({ cheminCle, url = URL_RUNS }) {
         headers: { ...headers, Authorization: `Bearer ${cle}`, 'Content-Type': 'application/json' },
       });
       if (!reponse.ok) throw new Error();
-      return await reponse.json();
+      return sansCle(await reponse.json(), cle);
     } catch {
       // La cause n'est jamais transmise : fetch recopie un en-tête refusé, donc la clé.
       throw new ErreurHermes('HERMES_INDISPONIBLE');
@@ -103,7 +110,7 @@ export function declencheurReel({ cheminCle, envoyer = fetch, delaiMs = 8000 }) 
         if (taille > 64 * 1024) throw new Error();
         blocs.push(bloc);
       }
-      return JSON.parse(Buffer.concat(blocs).toString('utf8'));
+      return sansCle(JSON.parse(Buffer.concat(blocs).toString('utf8')), cle);
     } catch {
       throw new ErreurHermes('HERMES_INDISPONIBLE');
     }

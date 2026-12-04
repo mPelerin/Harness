@@ -56,7 +56,9 @@ Les outils `hermes_*` exigent `openai/session` et `openai/subject`, deux chaîne
 
 ## Prouvé
 
-Par les tests, avec un faux serveur local et des clés de fixture : les points ci-dessus, l'isolation entre deux fils, et l'absence de clé dans les réponses et les traces. Un essai de bout en bout tourne sous `--permission` sans droit d'écriture.
+Par les tests, avec un faux serveur local et des clés de fixture : les points ci-dessus et l'isolation entre deux paires de métadonnées différentes. Cette isolation ne prouve pas d'où viennent ces paires. Un essai de bout en bout tourne sous `--permission` sans droit d'écriture.
+
+Un résultat Hermès qui contient la valeur exacte de la clé, seule ou précédée de `Bearer`, est refusé avec `HERMES_INDISPONIBLE` sans être recopié. Une clé découpée ou encodée n'est pas reconnue.
 
 Les outils synthétiques et la carte viennent du serveur servi. `mission.html` est identique octet pour octet et seul le mode stdio a été retiré de son serveur.
 
@@ -68,9 +70,11 @@ Le scénario ChatGPT visible a été prouvé auparavant avec ce serveur de dépa
 - Aucune requête n'a été envoyée au vrai Hermès. Le brief "Dire bonjour." n'a servi que contre des faux.
 - Rien n'est prouvé sur la restitution en arrière-plan.
 
-## Risques résiduels
+## Risques résiduels ouverts : décision de l'utilisateur attendue
 
-- **Hermès ne restreint pas l'exécution.** La [documentation officielle](https://hermes-agent.nousresearch.com/docs/user-guide/features/api-server) (page sans date, lue le 2026-12-04) annonce que l'agent dispose de tous ses outils, terminal compris. Elle ne montre sur `/v1/runs` aucun champ pour limiter les outils, les droits ou le dossier. Côté Hermès, le confinement se limite au brief figé.
-- Le pont n'authentifie pas son appelant. Un programme local du serveur peut inventer des métadonnées de fil et déclencher le brief figé, dans la limite des 100 exécutions.
+Les deux premiers risques ne se corrigent pas dans le code du pont. Tant qu'ils sont ouverts, ni le confinement d'Hermès ni l'authenticité du fil ne sont assurés.
+
+- **Hermès peut agir hors du périmètre du projet.** Aucune restriction native n'existe sur `/v1/runs` pour les outils, les droits ou le dossier. La [documentation officielle](https://hermes-agent.nousresearch.com/docs/user-guide/features/api-server) (page sans date, lue le 2026-12-04) annonce que l'agent dispose de tous ses outils, terminal compris. Le pont fige la requête, pas ce que l'agent fait ensuite. Un brief figé n'est pas un confinement. La frontière d'écriture demandée par le plan V2 n'est pas prouvée.
+- **Le fil n'est pas authentifié par le pont.** Il croit la paire `openai/session` et `openai/subject` qu'il reçoit et ne vérifie pas sa provenance. Celle-ci dépend entièrement du canal authentifié du connecteur, que le pont ne contrôle pas et qui n'est pas prouvé ici. Qui peut joindre le port peut inventer une paire et déclencher le brief, au plus 100 fois par démarrage. Qui connaît la paire d'un autre fil et son `mission_id` peut lire sa mission.
 - Les missions vivent en mémoire. Un redémarrage les oublie et rend un essai à chaque fil.
 - Le format des réponses Hermès vient de la documentation. Il reste à confirmer au premier essai réel.

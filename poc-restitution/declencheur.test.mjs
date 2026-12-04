@@ -267,3 +267,17 @@ test('déclencheur : nombre total d\'exécutions borné', async (t) => {
   assert.equal((await declencher()).structuredContent.code, 'CAPACITE_ATTEINTE');
   assert.equal(recues.length, 100);
 });
+
+test('déclencheur : un résultat qui contient la clé est refusé sans être recopié', async (t) => {
+  for (const output of [cle, `Bearer ${cle}`, `En-tête reçu : Bearer ${cle}.`]) {
+    const { declencher, outil, traces } = await pontReel(t, {
+      repondre: (requete, r) => r.end(requete.method === 'POST'
+        ? '{"run_id":"run_1"}' : JSON.stringify({ status: 'completed', output })),
+    });
+    const { mission_id } = (await declencher()).structuredContent;
+    const reponse = await outil('hermes_mission_resultat', { mission_id });
+    assert.ok(!JSON.stringify([reponse, traces]).includes(cle));
+    assert.equal(reponse.structuredContent.code, 'HERMES_INDISPONIBLE');
+    assert.ok(!JSON.stringify(await outil('hermes_mission_etat', { mission_id })).includes(cle));
+  }
+});

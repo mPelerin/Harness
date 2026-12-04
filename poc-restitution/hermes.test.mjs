@@ -76,6 +76,19 @@ test('forme HTTP : clé lue dans le fichier, session, clé d\'idempotence, état
     { code: 'PROFIL_NON_PRIS_EN_CHARGE' });
 });
 
+// Le port des trois outils reste fermé en production. La preuve est forcée pour contrôler sa lecture.
+test('port réel : un résultat qui contient la clé est refusé', async (t) => {
+  const cle = randomBytes(16).toString('hex');
+  for (const output of [cle, `Bearer ${cle}`]) {
+    const { url } = await fauxServeur(t, () => ({ status: 'completed', output }));
+    const port = hermesReel({ cheminCle: fichierCle(cle), url });
+    port.rattachement_prouve = () => true;
+    const erreur = await port.resultat('run_1').then(() => assert.fail('clé recopiée'), (e) => e);
+    assert.equal(erreur.code, 'HERMES_INDISPONIBLE');
+    assert.ok(!`${erreur.stack}${erreur.cause}`.includes(cle));
+  }
+});
+
 test('une clé refusée par fetch ne ressort pas dans l\'erreur', async (t) => {
   const { recues, url } = await fauxServeur(t, () => ({}));
   const cle = randomBytes(16).toString('hex');
