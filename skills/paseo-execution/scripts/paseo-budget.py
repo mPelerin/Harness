@@ -14,7 +14,8 @@ def date(s):
 def surveiller(events, now):
     if not isinstance(events, list) or not all(isinstance(e, dict) for e in events):
         raise ValueError('événements illisibles')
-    errors, relances, dernier_sha, dernier_diff = {}, 0, None, None
+    errors, relances = {}, 0
+    vus = {'commit': set(), 'diff': set()}
     motifs = []; decision = 'continuer'; point = None; progres_depuis_point = False
     for e in events:
         typ = e.get('type')
@@ -22,10 +23,10 @@ def surveiller(events, now):
             point = e; progres_depuis_point = False
         elif typ in ('commit','diff'):
             val = e.get('sha') if typ == 'commit' else e.get('cle')
-            if val and val != (dernier_sha if typ == 'commit' else dernier_diff):
-                if typ == 'commit': dernier_sha = val
-                else: dernier_diff = val
+            if isinstance(val, str) and val and val not in vus[typ]:
+                vus[typ].add(val)
                 errors.clear(); relances = 0; progres_depuis_point = True
+                decision = 'continuer'; motifs.clear()
         elif typ == 'erreur':
             cle = e.get('cle')
             if isinstance(cle, str) and cle:
