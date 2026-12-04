@@ -1,0 +1,126 @@
+"""Installation parallèle dans un préfixe, essai à blanc et repli. HOME et préfixe jetables."""
+import os
+from pathlib import Path
+import subprocess
+from tempfile import TemporaryDirectory
+import unittest
+
+from test_gel_comportement import RACINE, SKILLS, arbre, environnement
+
+
+@unittest.skipIf(os.geteuid() == 0, "les scripts du moteur refusent root")
+class Base(unittest.TestCase):
+    """Un HOME avec un moteur déjà actif : des liens vers un ancien dossier et un fichier perso."""
+
+    def setUp(self):
+        temporaire = TemporaryDirectory()
+        self.addCleanup(temporaire.cleanup)
+        racine = Path(temporaire.name).resolve()
+        self.accueil, self.prefixe, self.piege = racine / "accueil", racine / "parallele", racine / "piege"
+        ancien, self.instance = racine / "ancien-moteur", racine / "instance/config"
+        (ancien / "skills/projet").mkdir(parents=True)
+        self.instance.mkdir(parents=True)
+        (self.instance / "harness.conf").write_text("PRENOM=Camille\n", encoding="utf-8")
+        (self.instance / "profil.md").write_text("## Profil\n\n- Essai.\n", encoding="utf-8")
+        for dossier in (".claude/skills", ".config", ".local/bin", ".local/state/harness"):
+            (self.accueil / dossier).mkdir(parents=True)
+        (self.accueil / ".claude/CLAUDE.md").write_text("règles actives\n", encoding="utf-8")
+        (self.accueil / ".local/state/harness/AGENTS.md").write_text("ancien généré\n", encoding="utf-8")
+        (self.accueil / ".claude/skills/projet").symlink_to(ancien / "skills/projet")
+        (self.accueil / ".local/bin/pre-vol").symlink_to(ancien / "pre-vol.sh")
+        (self.accueil / ".config/harness").symlink_to(self.instance)
+        self.env = environnement(self.accueil)
+
+    def script(self, nom, *options, code=0, **env):
+        r = subprocess.run(["bash", str(RACINE / "scripts" / nom), *map(str, options)],
+                           env={**self.env, **env}, capture_output=True, text=True)
+        self.assertEqual(r.returncode, code, r.stdout + r.stderr)
+        return r.stdout + r.stderr
+
+    def utile(self, dossier):
+        """Liens et fichiers, sans les journaux, les sauvegardes ni les dossiers vides."""
+        return {k: v for k, v in arbre(dossier).items()
+                if v != "dossier" and "state/harness/installations" not in k and "state/harness/sauvegardes" not in k}
+
+
+class ParalleleTest(Base):
+    def test_essai_a_blanc_ne_cree_rien(self):
+        avant = arbre(self.accueil)
+        self.assertIn("MODE ESSAI", self.script("installer.sh", "--essai", "--prefixe", self.prefixe))
+        self.assertFalse(self.prefixe.exists())
+        self.assertEqual(arbre(self.accueil), avant)
+
+    def test_installe_a_cote_sans_toucher_home_puis_repli(self):
+        avant = arbre(self.accueil)
+        sortie = self.script("installer.sh", "--prefixe", self.prefixe, XDG_STATE_HOME=str(self.piege))
+        self.assertIn("CLAUDE_CONFIG_DIR", sortie)
+        self.assertEqual(arbre(self.accueil), avant)
+        self.assertFalse(self.piege.exists())
+        for nom in SKILLS:
+            self.assertEqual(os.readlink(self.prefixe / ".claude/skills" / nom), str(RACINE / "skills" / nom))
+        self.assertEqual(os.readlink(self.prefixe / ".config/harness"), str(self.instance))
+        self.assertIn("Camille", (self.prefixe / ".claude/CLAUDE.md").read_text(encoding="utf-8"))
+        self.assertTrue(self.script("verifier-install.sh", "--prefixe", self.prefixe).rstrip().endswith("OK"))
+
+        installe = arbre(self.prefixe)
+        self.assertIn("Déjà à jour", self.script("installer.sh", "--prefixe", self.prefixe))
+        self.assertEqual(arbre(self.prefixe), installe)
+
+        self.assertIn("essai", self.script("repli.sh", "--essai", "--prefixe", self.prefixe))
+        self.assertEqual(arbre(self.prefixe), installe)
+        self.script("repli.sh", "--prefixe", self.prefixe)
+        self.assertEqual(self.utile(self.prefixe), {})
+        self.assertIn("Rien à annuler", self.script("repli.sh", "--prefixe", self.prefixe))
+        self.assertEqual(arbre(self.accueil), avant)
+
+    def test_prefixe_lu_dans_harness_conf(self):
+        with (self.instance / "harness.conf").open("a", encoding="utf-8") as f:
+            f.write(f"PREFIXE_INSTALL={self.prefixe}\n")
+        avant = arbre(self.accueil)
+        self.script("installer.sh")
+        self.assertTrue((self.prefixe / ".claude/skills/verifier").is_symlink())
+        self.assertEqual(arbre(self.accueil), avant)
+        self.script("repli.sh")
+        self.assertEqual(self.utile(self.prefixe), {})
+
+    def test_prefixes_qui_toucheraient_l_installation_active_refuses(self):
+        avant = arbre(self.accueil)
+        for mauvais in (self.accueil, self.accueil.parent, self.accueil / ".claude/x",
+                        self.accueil / ".local", "/", RACINE / "essai"):
+            self.script("installer.sh", "--prefixe", mauvais, code=1)
+        self.prefixe.mkdir()
+        (self.prefixe / ".claude").symlink_to(self.accueil / ".claude")
+        self.script("installer.sh", "--prefixe", self.prefixe, code=1)
+        self.assertEqual(arbre(self.accueil), avant)
+        self.assertFalse((RACINE / "essai").exists())
+
+
+class RepliTest(Base):
+    def test_repli_apres_bascule_dans_home_rend_l_etat_precedent(self):
+        avant = self.utile(self.accueil)
+        self.script("installer.sh")
+        self.assertNotEqual(self.utile(self.accueil), avant)
+        self.script("repli.sh")
+        self.assertEqual(self.utile(self.accueil), avant)
+
+    def test_deux_installations_se_defont_une_par_une(self):
+        self.script("installer.sh", "--prefixe", self.prefixe)
+        premiere = self.utile(self.prefixe)
+        (self.instance / "profil.md").write_text("## Profil\n\n- Changé.\n", encoding="utf-8")
+        self.script("installer.sh", "--prefixe", self.prefixe)
+        self.assertNotEqual(self.utile(self.prefixe), premiere)
+        self.script("repli.sh", "--prefixe", self.prefixe)
+        self.assertEqual(self.utile(self.prefixe), premiere)
+
+    def test_repli_n_ecrase_pas_ce_qui_a_change_depuis(self):
+        self.script("installer.sh")
+        lien = self.accueil / ".claude/CLAUDE.md"
+        lien.unlink()
+        lien.write_text("écrit à la main depuis\n", encoding="utf-8")
+        avant = arbre(self.accueil)
+        self.assertIn("a changé depuis", self.script("repli.sh", code=1))
+        self.assertEqual(arbre(self.accueil), avant)
+
+
+if __name__ == "__main__":
+    unittest.main()
