@@ -237,6 +237,11 @@ def controler(cle, v):
         raise Illisible(f"technologie illisible : {v!r}. Un identifiant sans espace, par exemple python-api ou autre:rust.")
 
 
+def precise_le_choix_neutre(techno):
+    """autre:NOM ou un profil connu. Un identifiant sans profil reste un conflit."""
+    return techno.startswith("autre:") or (RACINE / "profils" / techno / "profil.toml").is_file()
+
+
 def preparer(actuel, demandes):
     """Ce qu'il faut ajouter. Une valeur déjà choisie n'est jamais remplacée : elle part en conflit."""
     changements, conflits = {}, []
@@ -261,7 +266,7 @@ def preparer(actuel, demandes):
                 and str(actuel[cle]).startswith("autre:"):
             continue
         elif actuel[cle] is None or (cle, actuel[cle]) == ("harness_mobile", "a-qualifier") \
-                or (cle, actuel[cle]) == ("harness_techno", "autre") and demande.startswith("autre:"):
+                or (cle, actuel[cle]) == ("harness_techno", "autre") and precise_le_choix_neutre(demande):
             v = demande  # vide, ou resté à préciser
         else:
             conflits.append(f"{cle} : {rendu(cle, actuel[cle])} conservé, {rendu(cle, demande)} demandé.")

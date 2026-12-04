@@ -84,6 +84,38 @@ class NouveauProjetTest(VaultAvecOutils):
         self.assertIn("déjà à jour", self.nouveau_projet("essai", "--profil", "autre"))
         self.assertEqual(self.meta("essai")["techno"], "autre:rust")
 
+    def qualifier(self, nom, techno, code=0):
+        r = subprocess.run([sys.executable, str(RACINE / "scripts/niveaux.py"), "qualifier",
+                            str(self.vault / nom), "--techno", techno],
+                           env=self.env, capture_output=True, text=True)
+        self.assertEqual(r.returncode, code, f"{techno} : {r.stdout}{r.stderr}")
+        return r.stdout
+
+    def test_le_choix_neutre_cede_a_un_profil_connu(self):
+        for nom, profil in (("api", "python-api"), ("web", "nextjs")):
+            self.nouveau_projet(nom, "--profil", "autre")
+            self.qualifier(nom, profil)
+            self.assertEqual(self.meta(nom)["techno"], profil)
+            self.assertEqual((self.vault / nom / f"{nom}.md").read_text(encoding="utf-8").count("harness_techno"), 1)
+            self.assertIn("déjà à jour", self.qualifier(nom, profil))
+
+    def test_les_autres_incoherences_restent_refusees(self):
+        self.nouveau_projet("neutre", "--profil", "autre")
+        self.nouveau_projet("nomme", "--profil", "autre:rust")
+        self.nouveau_projet("choisi")
+        self.qualifier("choisi", "python-api")
+        avant = arbre(self.vault)
+        for nom, techno in (("neutre", "cobol"), ("nomme", "python-api"), ("nomme", "autre:go"),
+                            ("choisi", "nextjs"), ("choisi", "autre"), ("choisi", "autre:rust")):
+            self.assertIn("conservé", self.qualifier(nom, techno, code=1))
+        self.assertEqual(arbre(self.vault), avant)
+
+    def test_un_projet_neutre_peut_ensuite_recevoir_un_profil(self):
+        self.nouveau_projet("essai", "--profil", "autre")
+        self.assertIn("OK : projet créé", self.nouveau_projet("essai", "--profil", "python-api"))
+        self.assertEqual(self.meta("essai")["techno"], "python-api")
+        self.assertTrue((self.vault / "essai/code/app.py").is_file())
+
     def test_le_profil_neutre_remplit_une_techno_restee_vide(self):
         self.nouveau_projet("essai")
         self.conf.write_text("PROFIL_TECHNO_DEFAUT=nextjs\n", encoding="utf-8")

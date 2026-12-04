@@ -54,7 +54,7 @@ Sans métadonnées, un projet est en `standard`, sans module, et sa technologie 
 
 ## La technologie
 
-Aucune n'est imposée. `nextjs` et `python-api` (démonstration) sont des profils. Toute autre technologie s'écrit `autre:NOM`. Avec `--profil autre`, la note porte `autre`, à préciser ensuite. Un profil demandé passe avant `PROFIL_TECHNO_DEFAUT`.
+Aucune n'est imposée. `nextjs` et `python-api` (démonstration) sont des profils. Toute autre technologie s'écrit `autre:NOM`. Avec `--profil autre`, la note porte `autre`, à préciser ensuite par un profil connu ou par `autre:NOM`. Un profil demandé passe avant `PROFIL_TECHNO_DEFAUT`.
 
 `nouveau-projet <nom>` sans `--profil` et sans `PROFIL_TECHNO_DEFAUT` ne crée plus d'appli Next.js. Il ouvre la mémoire du projet et laisse le choix au cadrage. Pour garder l'ancien réflexe, mettez `PROFIL_TECHNO_DEFAUT=nextjs` dans votre instance.
 
