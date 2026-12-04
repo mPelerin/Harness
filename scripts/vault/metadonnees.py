@@ -791,7 +791,7 @@ def lier(autorite, projet, fil, harness_id, racine, role, empreinte=None, preuve
             raise Refus("harness_racine de la note ne correspond pas à la racine liée")
         autre = _autre_porteur(note.droits["coffre"], fil, reelle / note.nom)
         if autre:
-            raise Refus(f"collision de rattachement : ce fil est déjà lié dans {autre}")
+            raise Refus("collision de rattachement : ce fil est déjà lié")
         fils = note.entete.get("harness_fils") or []
         if not isinstance(fils, list):
             raise Refus("harness_fils doit être une liste")

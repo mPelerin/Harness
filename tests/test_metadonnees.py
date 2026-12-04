@@ -558,8 +558,12 @@ class AssociationTest(NoteJetable):
 
     def test_collision_de_rattachement(self):
         self.lier()
-        self.refuse_sans_rien_changer(lambda: self.lier(projet="Beta"))
+        avant = self.note.read_bytes()
+        with self.assertRaises(m.Refus) as refus:
+            self.lier(projet="Beta")
+        self.assertEqual(self.note.read_bytes(), avant)
         self.assertNotIn("harness_fils", (self.coffre / "Beta" / "Beta.md").read_text(encoding="utf-8"))
+        self.assertEqual(str(refus.exception), "collision de rattachement : ce fil est déjà lié")
 
     def test_collision_avec_une_note_hors_autorite_reecrite_par_obsidian(self):
         autre = self.coffre / "Archives" / "Vieux.md"
