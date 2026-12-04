@@ -3,10 +3,11 @@
 La note synchronisée est la source de vérité. Les droits viennent d'un fichier hors du coffre,
 <DOSSIER_AUTORITE>/autorisations.json. Contrat et limites : docs/obsidian-metadonnees.md.
 """
-import contextlib, errno, functools, hashlib, json, os, re, stat, sys, types, unicodedata, uuid
+import contextlib, errno, functools, hashlib, hmac, json, os, re, stat, sys, types, unicodedata, uuid
 from pathlib import Path
 
 FICHIER_AUTORITE = "autorisations.json"
+SECRET = "secret-fils"
 VERROU = ".harness.verrou"
 IDENTITE_ALTEREE = ("harness_id supprimé ou modifié dans une note déjà initialisée. Rien n'est restauré "
                     "automatiquement : retrouvez la bonne version de la note dans l'historique LiveSync.")
@@ -381,7 +382,7 @@ def _verifier_dossier(fd, chemin):
         raise Refus(f"la racine liée a été déplacée ou remplacée pendant l'opération : {chemin}")
 
 
-def _ecrire_atomique(fd, dossier, nom, nouveau, ancien):
+def _ecrire_atomique(fd, dossier, nom, nouveau, ancien, mode=0o666):
     """Remplace `nom` d'un seul coup, seulement s'il est resté celui de l'instantané `ancien`.
 
     Tout passe par le descripteur `fd`, dont on revérifie qu'il est toujours à l'emplacement `dossier`.
@@ -389,7 +390,7 @@ def _ecrire_atomique(fd, dossier, nom, nouveau, ancien):
     temporaire = TEMPORAIRE.format(nom) + uuid.uuid4().hex
     neuf = ancien[0] is None
     # un fichier neuf suit le masque et les droits par défaut du dossier, comme toute autre note
-    ouvert = os.open(temporaire, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o666 if neuf else 0o600, dir_fd=fd)
+    ouvert = os.open(temporaire, os.O_WRONLY | os.O_CREAT | os.O_EXCL, mode if neuf else 0o600, dir_fd=fd)
     try:
         with open(ouvert, "wb") as flux:
             flux.write(nouveau)
@@ -431,6 +432,44 @@ def _verrou(dossier):
         os.close(fd)
 
 
+# ---------- preuve de fil ----------
+
+def _creer_secret(droits, fd):
+    """Un secret par autorité. Il ne va ni dans une note, ni dans une sortie, ni dans un journal."""
+    if _instantane(fd, SECRET)[0] is None:
+        _ecrire_atomique(fd, droits["dossier"], SECRET, os.urandom(32), (None, None), mode=0o600)
+
+
+def _preuve(fd, fil, harness_id, racine):
+    try:
+        infos = os.stat(SECRET, dir_fd=fd, follow_symlinks=False)
+    except FileNotFoundError as erreur:
+        raise Refus("secret de fil absent : lancez initialiser avec cette autorité") from erreur
+    if not stat.S_ISREG(infos.st_mode) or infos.st_nlink > 1 or infos.st_mode & 0o077:
+        raise Refus(f"{SECRET} doit être un fichier ordinaire, sans lien, en 0600")
+    secret = _instantane(fd, SECRET)[0]
+    if len(secret) != 32:
+        raise Refus(f"{SECRET} invalide")
+    return hmac.new(secret, json.dumps([fil, harness_id, racine]).encode("utf-8"), hashlib.sha256).hexdigest()
+
+
+def prouver(autorite, projet, fil, role):
+    """Preuve que celui qui lance un fil lui remet. Elle ne vaut que pour ce fil et ce projet."""
+    if not _texte_sur(fil):
+        raise Refus(f"identifiant de fil invalide : {fil!r}")
+    droits = charger(autorite)
+    if role != "association" or role not in _fiche(droits, projet)["roles"]:
+        raise Refus(f"seul le rôle association, accordé par l'autorité, délivre une preuve (reçu : {role!r})")
+    harness_id = lire(autorite, projet)["metadonnees"].get("harness_id")
+    if harness_id is None:
+        raise Refus("projet non initialisé : lancez initialiser")
+    fd = os.open(droits["dossier"], os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        return _preuve(fd, fil, harness_id, projet)
+    finally:
+        os.close(fd)
+
+
 # ---------- opérations ----------
 
 VALEURS_PERMISES = {
@@ -460,6 +499,7 @@ def _modification(autorite, projet, role, operation, empreinte):
         raise Refus(f"le rôle {role!r} ne peut pas faire cette opération (rôle requis : {operation})")
     with _verrou(autorite) as fd_autorite:
         _nettoyer(fd_autorite, FICHIER_AUTORITE)
+        _nettoyer(fd_autorite, SECRET)
         droits = charger(autorite)
         fiche = _fiche(droits, projet)
         if role not in fiche["roles"]:
@@ -534,6 +574,7 @@ def initialiser(autorite, projet, role, empreinte=None):
             _controler_identite(note)  # supprimé ou modifié : refus, aucune restauration
         elif presente is not None and not _concorde(presente, projet, note.fiche.get("identite_en_attente")):
             raise Refus(IDENTITE_INCONNUE)
+        _creer_secret(note.droits, note.fd_autorite)
         identite = presente if presente is not None else str(uuid.uuid4())
         ajouts = {c: v for c, v in (("harness_id", identite), ("harness_racine", projet))
                   if note.entete.get(c) is None}
@@ -591,14 +632,17 @@ def _autre_porteur(coffre, fil, sauf):
 
 
 @_repondre_au_conflit
-def lier(autorite, projet, fil, harness_id, racine, role, empreinte=None):
-    """Rattache un fil (identifiant opaque) au projet, après vérification de l'identité et de la racine."""
+def lier(autorite, projet, fil, harness_id, racine, role, empreinte=None, preuve=None):
+    """Rattache un fil (identifiant opaque) au projet, sur preuve et après vérification identité et racine."""
     if not _texte_sur(fil):
         raise Refus(f"identifiant de fil invalide : {fil!r}")
     with _modification(autorite, projet, role, "association", empreinte) as note:
         _controler_identite(note)
         if harness_id != note.entete["harness_id"]:
             raise Refus("le fil annonce un harness_id qui n'est pas celui du projet")
+        attendue = _preuve(note.fd_autorite, fil, harness_id, projet)
+        if not hmac.compare_digest(attendue.encode(), str(preuve or "").encode("utf-8", "replace")):
+            raise Refus("preuve de fil absente ou invalide")
         reelle = note.droits["coffre"] / projet
         if not os.path.isabs(racine) or Path(os.path.realpath(racine)) != reelle:
             raise Refus(f"la racine du fil n'est pas la racine liée du projet : {racine}")
@@ -621,18 +665,21 @@ def lier(autorite, projet, fil, harness_id, racine, role, empreinte=None):
 def ajouter_commandes(analyseur):
     analyseur.add_argument("--autorite", required=True, help="dossier de autorisations.json, hors du coffre")
     actions = analyseur.add_subparsers(dest="action", required=True)
-    for nom in ("lire", "initialiser", "qualifier", "lier"):
-        action = actions.add_parser(nom)
+    for nom in ("lire", "initialiser", "qualifier", "prouver", "lier"):
+        action = actions.add_parser(nom, allow_abbrev=False)
         action.add_argument("projet", help="racine du projet, relative au coffre, telle que dans l'autorité")
         if nom != "lire":
             action.add_argument("--role", required=True)
+        if nom not in ("lire", "prouver"):
             action.add_argument("--empreinte", help="empreinte rendue par lire")
         if nom == "qualifier":
             action.add_argument("--valeurs", required=True, help="objet JSON des clés harness_ à écrire")
-        if nom == "lier":
+        if nom in ("prouver", "lier"):
             action.add_argument("--fil", required=True)
+        if nom == "lier":
             action.add_argument("--id", required=True, help="harness_id annoncé par le fil")
             action.add_argument("--racine", required=True, help="chemin absolu de la racine du fil")
+            action.add_argument("--preuve-fichier", help="fichier de la preuve ; sinon lue sur l'entrée standard")
     analyseur.set_defaults(f=executer)
 
 
@@ -647,8 +694,14 @@ def executer(a):
             if not isinstance(valeurs, dict):
                 raise Refus("--valeurs attend un objet JSON")
             resultat = qualifier(a.autorite, a.projet, valeurs, a.role, a.empreinte)
+        elif a.action == "prouver":
+            print(prouver(a.autorite, a.projet, a.fil, a.role))
+            return
         else:
-            resultat = lier(a.autorite, a.projet, a.fil, a.id, a.racine, a.role, a.empreinte)
+            # jamais en argument : la liste des processus et l'historique du terminal sont lisibles
+            brut = Path(a.preuve_fichier).read_bytes() if a.preuve_fichier else sys.stdin.buffer.read(200)
+            preuve = brut[:200].decode("ascii", "replace").strip()
+            resultat = lier(a.autorite, a.projet, a.fil, a.id, a.racine, a.role, a.empreinte, preuve)
     except (Refus, OSError, ValueError) as erreur:
         print(f"Refus : {erreur}", file=sys.stderr)
         sys.exit(2)

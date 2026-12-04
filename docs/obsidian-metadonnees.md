@@ -48,7 +48,15 @@ Une autorité au premier format, avec `harness_id` en clair, est convertie à la
 
 `qualification` écrit les cinq clés de qualification d'un projet déjà initialisé.
 
-`association` rattache un fil. C'est un troisième droit, parce qu'aucun des deux rôles précédents ne doit écrire `harness_fils`. Le module vérifie le `harness_id` annoncé, la racine du fil, la valeur de `harness_racine` et qu'aucune autre note du coffre ne porte déjà ce fil.
+`association` rattache un fil. C'est un troisième droit, parce qu'aucun des deux rôles précédents ne doit écrire `harness_fils`. Le module vérifie la preuve de fil, le `harness_id` annoncé, la racine du fil, la valeur de `harness_racine` et qu'aucune autre note du coffre ne porte déjà ce fil.
+
+## Preuve de fil
+
+Un fil ne se rattache qu'avec une preuve remise par celui qui le lance. C'est une signature (HMAC-SHA256) du fil, du `harness_id` et de la racine. Elle ne vaut ni pour un autre fil ni pour un autre projet.
+
+`initialiser` crée le secret `secret-fils` dans le dossier d'autorité, lisible par son seul propriétaire (mode 0600). Il n'est jamais écrit dans une note ni affiché. `prouver` calcule la preuve et l'affiche. Envoyez-la directement à `lier` par un tube ou un fichier. Il n'existe pas d'option pour la passer en argument, car les arguments sont visibles dans la liste des processus.
+
+Qui peut lire le secret peut fabriquer des preuves. Les fils ne doivent donc pas avoir accès au dossier d'autorité.
 
 La lecture demande seulement que le projet ait au moins un rôle dans l'autorité.
 
@@ -59,8 +67,10 @@ V="scripts/vault/vault_projets.py metadonnees --autorite /chemin/autorite"
 python3 $V initialiser Mon-appli --role initialisation
 python3 $V lire Mon-appli
 python3 $V qualifier Mon-appli --role qualification --valeurs '{"harness_niveau": "light"}' --empreinte EMPREINTE
-python3 $V lier Mon-appli --role association --fil ID_DU_FIL --id HARNESS_ID --racine /chemin/absolu/du/coffre/Mon-appli
+python3 $V prouver Mon-appli --role association --fil ID_DU_FIL | python3 $V lier Mon-appli --role association --fil ID_DU_FIL --id HARNESS_ID --racine /chemin/absolu/du/coffre/Mon-appli
 ```
+
+`lier` lit la preuve sur l'entrée standard, ou dans le fichier donné par `--preuve-fichier`.
 
 `lire` rend une empreinte, un résumé du contenu de la note. Repassez-la avec `--empreinte` pour refuser l'écriture si la note a changé entre-temps. Le code de sortie vaut 0 si tout va bien, 2 pour un refus et 3 pour un conflit. Un conflit répond `{"ecrit": false, "motif": "conflit", "message": "..."}`.
 

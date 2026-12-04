@@ -399,8 +399,9 @@ class AssociationTest(NoteJetable):
         self.ident_beta = m.initialiser(self.autorite, "Beta", "initialisation")["harness_id"]
 
     def lier(self, fil="fil-1", projet="Alpha", ident=None, racine=None, role="association"):
+        preuve = m.prouver(self.autorite, projet, fil, "association")
         return m.lier(self.autorite, projet, fil, ident or (self.ident if projet == "Alpha" else self.ident_beta),
-                      racine or str(self.coffre / projet), role)
+                      racine or str(self.coffre / projet), role, preuve=preuve)
 
     def test_lien_consigne_dans_la_note_une_seule_fois(self):
         self.assertTrue(self.lier()["ecrit"])
@@ -409,7 +410,7 @@ class AssociationTest(NoteJetable):
         self.assertEqual(self.note.read_bytes(), octets)
         self.assertTrue(self.lier("paseo:agent 2")["ecrit"])
         self.assertEqual(m.lire(self.autorite, "Alpha")["metadonnees"]["harness_fils"], ["fil-1", "paseo:agent 2"])
-        self.assertEqual(os.listdir(self.autorite), ["autorisations.json"])
+        self.assertEqual(sorted(os.listdir(self.autorite)), ["autorisations.json", "secret-fils"])
 
     def test_collision_de_rattachement(self):
         self.lier()
@@ -614,15 +615,84 @@ class IdentiteSansCopieTest(NoteJetable):
         self.assertEqual(m.lire(self.autorite, "Alpha")["metadonnees"]["harness_id"], ident)
 
 
+class PreuveDeFilTest(NoteJetable):
+    def setUp(self):
+        super().setUp()
+        self.ident = self.init()["harness_id"]
+        (self.coffre / "Beta" / "Beta.md").write_text("# Beta\n", encoding="utf-8")
+        m.initialiser(self.autorite, "Beta", "initialisation")
+
+    def lier(self, **preuve):
+        return m.lier(self.autorite, "Alpha", "fil-1", self.ident, str(self.coffre / "Alpha"), "association", **preuve)
+
+    def prouver(self, projet="Alpha", fil="fil-1"):
+        return m.prouver(self.autorite, projet, fil, "association")
+
+    def test_fil_invente_refuse(self):
+        self.refuse_sans_rien_changer(self.lier)
+
+    def test_preuve_inventee_ou_d_un_autre_fil_refusee(self):
+        for preuve in ("", "0" * 64, "é", self.prouver(fil="fil-2")):
+            self.refuse_sans_rien_changer(lambda: self.lier(preuve=preuve))
+
+    def test_preuve_d_un_autre_projet_refusee(self):
+        preuve = self.prouver(projet="Beta")
+        self.refuse_sans_rien_changer(lambda: self.lier(preuve=preuve))
+
+    def test_preuve_valide_acceptee(self):
+        self.assertTrue(self.lier(preuve=self.prouver())["ecrit"])
+
+    def test_secret_prive_et_jamais_ecrit_dans_le_coffre(self):
+        secret = self.autorite / "secret-fils"
+        self.assertEqual(secret.stat().st_mode & 0o777, 0o600)
+        contenu = secret.read_bytes()
+        self.assertEqual(len(contenu), 32)
+        self.init()
+        self.assertEqual(secret.read_bytes(), contenu)
+        self.lier(preuve=self.prouver())
+        for fichier in self.coffre.rglob("*"):
+            if fichier.is_file():
+                self.assertNotIn(contenu, fichier.read_bytes())
+                self.assertNotIn(contenu.hex().encode(), fichier.read_bytes())
+
+    def test_secret_lisible_par_d_autres_refuse(self):
+        preuve = self.prouver()
+        (self.autorite / "secret-fils").chmod(0o640)
+        self.refuse_sans_rien_changer(lambda: self.lier(preuve=preuve))
+
+
 class LigneDeCommandeTest(NoteJetable):
-    def lancer(self, *arguments, code=0):
+    def setUp(self):
+        super().setUp()
+        self.sorties = []
+
+    def lancer(self, *arguments, code=0, entree="", brut=False):
         outil = Path(__file__).resolve().parents[1] / "scripts/vault/vault_projets.py"
         resultat = subprocess.run(
             [sys.executable, "-B", str(outil), "metadonnees", "--autorite", str(self.autorite), *arguments],
             env={**os.environ, "VAULT_PROJETS": str(self.dehors), "HARNESS_CONF": str(self.dehors / "absent.conf")},
-            text=True, capture_output=True)
+            text=True, capture_output=True, input=entree)
+        self.sorties.append(resultat.stdout + resultat.stderr)
         self.assertEqual(resultat.returncode, code, resultat.stdout + resultat.stderr)
-        return resultat.stderr if code == 2 else json.loads(resultat.stdout)
+        if code == 2:
+            return resultat.stderr
+        return resultat.stdout.strip() if brut else json.loads(resultat.stdout)
+
+    def test_preuve_lue_sur_l_entree_ou_dans_un_fichier_sans_fuite_du_secret(self):
+        ident = self.lancer("initialiser", "Alpha", "--role", "initialisation")["harness_id"]
+        lier = ["lier", "Alpha", "--role", "association", "--id", ident, "--racine", str(self.coffre / "Alpha")]
+        preuve = self.lancer("prouver", "Alpha", "--role", "association", "--fil", "fil-1", brut=True)
+        self.lancer(*lier, "--fil", "invente", code=2)
+        self.lancer(*lier, "--fil", "fil-1", "--preuve", preuve, code=2)
+        self.lancer(*lier, "--fil", "fil-1", "--preuve-fichier", str(self.autorite / "secret-fils"), code=2)
+        self.assertTrue(self.lancer(*lier, "--fil", "fil-1", entree=preuve + "\n")["ecrit"])
+        fichier = self.dehors / "preuve"
+        fichier.write_text(preuve, encoding="utf-8")
+        self.assertFalse(self.lancer(*lier, "--fil", "fil-1", "--preuve-fichier", str(fichier))["ecrit"])
+        secret = (self.autorite / "secret-fils").read_bytes()
+        for sortie in self.sorties:
+            self.assertNotIn(secret.hex(), sortie)
+            self.assertNotIn(repr(secret)[2:-1], sortie)
 
     def test_parcours_complet(self):
         ident = self.lancer("initialiser", "Alpha", "--role", "initialisation")["harness_id"]
@@ -633,8 +703,9 @@ class LigneDeCommandeTest(NoteJetable):
             "qualifier", "Alpha", "--role", "qualification", "--empreinte", empreinte,
             "--valeurs", '{"harness_niveau": "advanced"}', code=3)
         self.assertEqual((conflit["ecrit"], conflit["motif"]), (False, "conflit"))
+        preuve = self.lancer("prouver", "Alpha", "--role", "association", "--fil", "fil-1", brut=True)
         self.lancer("lier", "Alpha", "--role", "association", "--fil", "fil-1", "--id", ident,
-                    "--racine", str(self.coffre / "Alpha"))
+                    "--racine", str(self.coffre / "Alpha"), entree=preuve)
         self.assertEqual(self.lancer("lire", "Alpha")["metadonnees"]["harness_fils"], ["fil-1"])
 
     def test_refus_sans_trace_technique(self):
