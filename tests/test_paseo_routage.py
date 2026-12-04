@@ -238,4 +238,17 @@ class RevuePreventive(Aides, unittest.TestCase):
         self.assertTrue(self.choix(usage(10,20),'--complexite','haute')[1]['revue_preventive_requise'])
         self.assertTrue(self.choix(usage(10,20),'--risque','eleve')[1]['revue_preventive_requise'])
 
+class Releve(unittest.TestCase):
+    def test_journal_et_bilan(self):
+        with tempfile.TemporaryDirectory() as d:
+            journal=Path(d)/'journal.jsonl'; fichier=Path(d)/'usage.json'
+            r=call('paseo-routage.py','bilan','--journal',str(journal)); self.assertEqual(json.loads(r.stdout)['equilibre'],'inconnu')
+            fichier.write_text(json.dumps(usage(70,20)))
+            args=['releve','--usage',str(fichier),'--journal',str(journal),'--maintenant','2026-01-01T00:00:00Z']
+            self.assertTrue(json.loads(call('paseo-routage.py',*args).stdout)['ajoute'])
+            self.assertFalse(json.loads(call('paseo-routage.py',*args).stdout)['ajoute'])
+            row=json.loads(journal.read_text());self.assertEqual(row['claude']['fenetres']['5h']['usedPct'],70)
+            result=json.loads(call('paseo-routage.py','bilan','--journal',str(journal)).stdout)
+            self.assertEqual((result['claude']['moyenne'],result['equilibre'],result['fournisseur_plus_charge']),(70,'desequilibre','claude'))
+
 if __name__ == '__main__': unittest.main()

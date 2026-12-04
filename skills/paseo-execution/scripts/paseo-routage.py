@@ -72,14 +72,79 @@ def etats(documents, maintenant, cours):
             result[p] = {'pression': n, 'bande': bande(n), 'fenetre_determinante': nom}
     return result
 
+def lignes_journal(path):
+    try:
+        with open(path, encoding='utf-8') as f:
+            return [json.loads(line) for line in f if line.strip()]
+    except FileNotFoundError:
+        return []
+
+def fenetres_usage(doc):
+    resultat = {p: {} for p in FOURNISSEURS}
+    entries = doc if isinstance(doc, list) else [doc] if isinstance(doc, dict) and 'provider' in doc else doc.get('providers') if isinstance(doc, dict) else None
+    if isinstance(entries, dict):
+        entries = [dict(v, provider=k) for k,v in entries.items() if isinstance(v, dict)]
+    if not isinstance(entries, list): raise ValueError('structure usage illisible')
+    for item in entries:
+        if not isinstance(item, dict): continue
+        provider = item.get('sourceId', item.get('provider'))
+        if not isinstance(provider, str) or provider not in resultat: continue
+        report = item.get('report', item)
+        if not isinstance(report, dict) or not isinstance(report.get('windows'), list): continue
+        for w in report['windows']:
+            if not isinstance(w, dict): continue
+            ident = w.get('id', w.get('label'))
+            if not isinstance(ident, str): continue
+            resultat[provider][ident] = {'usedPct':w.get('usedPct',w.get('used_percent')), 'resetsAt':w.get('resetsAt',w.get('resets_at'))}
+    return resultat
+
+def bilan(rows):
+    if not isinstance(rows, list) or not all(isinstance(row, dict) for row in rows): raise ValueError('journal illisible')
+    valeurs = {p: [] for p in FOURNISSEURS}; ecarts = []
+    for row in rows:
+        pair = []
+        for p in FOURNISSEURS:
+            info = row.get(p)
+            n = info.get('pression') if isinstance(info, dict) else None
+            if isinstance(n, (int,float)) and not isinstance(n, bool) and 0 <= n < 1000000:
+                valeurs[p].append(n); pair.append(n)
+            else: pair.append(None)
+        if None not in pair: ecarts.append(pair[0]-pair[1])
+    out = {}
+    for p in FOURNISSEURS:
+        v = valeurs[p]
+        out[p] = {'premiere_pression':v[0] if v else None, 'derniere_pression':v[-1] if v else None, 'moyenne':sum(v)/len(v) if v else None, 'maximum':max(v) if v else None}
+    ecart = sum(ecarts)/len(ecarts) if ecarts else None
+    out['ecart_moyen_claude_codex'] = ecart
+    out['equilibre'] = 'inconnu' if ecart is None else 'ok' if abs(ecart) <= 10 else 'desequilibre'
+    out['fournisseur_plus_charge'] = None if ecart is None or abs(ecart) <= 10 else 'claude' if ecart > 0 else 'codex'
+    return out
+
 def main():
     parser = argparse.ArgumentParser()
     sub = parser.add_subparsers(dest='commande', required=True)
     e = sub.add_parser('etat'); e.add_argument('fichier', nargs='?'); e.add_argument('--usage', action='append')
     c = sub.add_parser('choisir'); c.add_argument('--role', required=True, choices=['dev','correction','revue','re-revue']); c.add_argument('--priorite', choices=['normale','prioritaire'], default='normale'); c.add_argument('--complexite', choices=['faible','normale','haute'], default='normale'); c.add_argument('--risque', choices=('eleve','sensible')); c.add_argument('--codeur', choices=FOURNISSEURS); c.add_argument('--en-cours', default='claude=0,codex=0'); c.add_argument('--urgence-extreme-autorisee', action='store_true'); c.add_argument('--usage', action='append', required=True); c.add_argument('--maintenant')
     e.add_argument('--maintenant')
+    rel = sub.add_parser('releve'); rel.add_argument('--usage', required=True); rel.add_argument('--journal', required=True); rel.add_argument('--maintenant')
+    bil = sub.add_parser('bilan'); bil.add_argument('--journal', required=True)
     a = parser.parse_args()
     try:
+        if a.commande == 'bilan':
+            print(json.dumps(bilan(lignes_journal(a.journal)), ensure_ascii=False)); return 0
+        if a.commande == 'releve':
+            with open(a.usage, encoding='utf-8') as f: doc = json.load(f)
+            now = date(a.maintenant) if a.maintenant else dt.datetime.now(dt.timezone.utc)
+            if now is None: raise ValueError('date invalide')
+            now = now.astimezone(dt.timezone.utc).replace(microsecond=0)
+            rows = lignes_journal(a.journal)
+            if any(isinstance(row, dict) and date(row.get('t')) and date(row['t']).astimezone(dt.timezone.utc).replace(microsecond=0) == now for row in rows):
+                print(json.dumps({'ajoute':False}, ensure_ascii=False)); return 0
+            state = etats([doc], now, dict.fromkeys(FOURNISSEURS, 0)); windows = fenetres_usage(doc)
+            row = {'t':now.isoformat().replace('+00:00','Z')}
+            for provider in FOURNISSEURS: row[provider] = {'pression':state[provider]['pression'],'fenetres':windows[provider]}
+            with open(a.journal, 'a', encoding='utf-8') as f: f.write(json.dumps(row,ensure_ascii=False)+'\n')
+            print(json.dumps({'ajoute':True, 'releve':row}, ensure_ascii=False)); return 0
         cours = dict.fromkeys(FOURNISSEURS, 0)
         if a.commande == 'choisir':
             for pair in a.en_cours.split(','):
