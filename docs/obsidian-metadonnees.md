@@ -1,6 +1,6 @@
 # Métadonnées de projet dans Obsidian
 
-Chaque projet porte ses informations dans le frontmatter (l'en-tête entre deux lignes `---`) de sa note `<racine>/<Nom>.md`. La note synchronisée fait foi. Il n'existe ni base ni fichier d'état à côté.
+Chaque projet porte ses informations dans le frontmatter (l'en-tête entre deux lignes `---`) de sa note `<racine>/<Nom>.md`. La note synchronisée fait foi. Il n'existe ni base ni copie des métadonnées à côté.
 
 Le code est dans `scripts/vault/metadonnees.py`. Il tourne sous Linux et macOS, sans bibliothèque à installer.
 
@@ -50,6 +50,14 @@ Une autorité au premier format, avec `harness_id` en clair, est convertie à la
 
 `association` rattache un fil. C'est un troisième droit, parce qu'aucun des deux rôles précédents ne doit écrire `harness_fils`. Le module vérifie la preuve de fil, le `harness_id` annoncé, la racine du fil, la valeur de `harness_racine` et qu'aucune autre note du coffre ne porte déjà ce fil.
 
+La lecture demande seulement que le projet ait au moins un rôle dans l'autorité.
+
+### Un fichier d'autorité par rôle
+
+Le rôle est choisi par celui qui lance la commande. La séparation tient uniquement au fichier d'autorité qu'on lui fournit. Nous recommandons un fichier distinct par rôle, chacun dans son dossier, qui n'accorde que ce rôle.
+
+L'autorité d'initialisation produit `identite` et `secret-fils`. Recopiez la valeur `identite` dans les deux autres. Pour celle d'association, copiez aussi le secret avec `cp -p`, qui garde le mode 0600 et n'affiche rien. Les autorités de qualification et d'association peuvent être en lecture seule pour l'agent qui les utilise. Celle d'initialisation doit rester modifiable.
+
 ## Preuve de fil
 
 Un fil ne se rattache qu'avec une preuve remise par celui qui le lance. C'est une signature (HMAC-SHA256) du fil, du `harness_id` et de la racine. Elle ne vaut ni pour un autre fil ni pour un autre projet.
@@ -57,8 +65,6 @@ Un fil ne se rattache qu'avec une preuve remise par celui qui le lance. C'est un
 `initialiser` crée le secret `secret-fils` dans le dossier d'autorité, lisible par son seul propriétaire (mode 0600). Il n'est jamais écrit dans une note ni affiché. `prouver` calcule la preuve et l'affiche. Envoyez-la directement à `lier` par un tube ou un fichier. Il n'existe pas d'option pour la passer en argument, car les arguments sont visibles dans la liste des processus.
 
 Qui peut lire le secret peut fabriquer des preuves. Les fils ne doivent donc pas avoir accès au dossier d'autorité.
-
-La lecture demande seulement que le projet ait au moins un rôle dans l'autorité.
 
 ## Utilisation
 
@@ -98,7 +104,11 @@ Si la relance annonce un conflit à cause de `--empreinte`, l'écriture avait pe
 
 ## Limites connues
 
-Le rôle est déclaré par celui qui appelle. Pour limiter un agent, donnez-lui une autorité qui n'accorde que son rôle, dans un dossier qu'il ne peut pas modifier lui-même. Le rôle `initialisation` a besoin d'écrire dans ce dossier la première fois.
+Le rôle est choisi par le lanceur et le module ne l'authentifie pas. Voir "Un fichier d'autorité par rôle".
+
+Un commentaire en fin de ligne sur une propriété `harness_` que le module modifie est perdu. Il en va de même d'un commentaire placé à l'intérieur d'une liste réécrite.
+
+Avec plusieurs autorités d'association, deux rattachements simultanés du même fil à deux projets ne se voient pas. Gardez-en une seule.
 
 Le garde protège ce qui passe par le module. Il ne remplace pas les droits du système sur le coffre.
 
@@ -110,10 +120,10 @@ Le nommage des fichiers de conflit de LiveSync n'a pas été trouvé dans sa doc
 
 La recherche de collision relit les notes `.md` du coffre, hors dossiers cachés et `node_modules`.
 
-Seules les formes simples de l'en-tête sont comprises pour les clés `harness_` (texte, vrai ou faux, liste). Toute autre forme est refusée. Un en-tête qui contient une clé complexe (`? `), une ancre (`&`), un alias (`*`), une étiquette (`!`), une directive ou un second document est refusé en entier, même si ces signes ne touchent pas une clé `harness_`. Entre guillemets ou au milieu d'un texte, ils restent permis. Un commentaire placé à l'intérieur d'une liste réécrite disparaît.
+Seules les formes simples de l'en-tête sont comprises pour les clés `harness_` (texte, vrai ou faux, liste). Toute autre forme est refusée. Un en-tête qui contient une clé complexe (`? `), une ancre (`&`), un alias (`*`), une étiquette (`!`), une directive ou un second document est refusé en entier, même si ces signes ne touchent pas une clé `harness_`. Entre guillemets ou au milieu d'un texte, ils restent permis. Une clé entre guillemets écrite avec un échappement, par exemple `"harness\x5ffils"`, n'est pas reconnue : le module ne la voit pas.
 
 Un nom de dossier avec une espace insécable, un emoji composé ou à sélecteur de variation, ou un mélange latin et grec est refusé.
 
 Le remplacement garde le mode, les droits étendus (ACL) et les attributs du fichier. Le propriétaire devient le compte qui écrit.
 
-La substitution d'une racine par un autre vrai dossier n'est repérée que par le `harness_id` de sa note.
+Entre deux opérations, la substitution d'une racine par un autre vrai dossier n'est repérée que par le `harness_id` de sa note.
