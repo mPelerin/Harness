@@ -21,6 +21,12 @@ class SkillsTest(unittest.TestCase):
         for skill in ("verifier", "revue", "feature", "qa-prep"):
             self.assertIn("R7 du skill projet", texte(f"skills/{skill}/SKILL.md"), skill)
 
+    def test_les_skills_qui_ouvrent_les_portes_1_et_3_montrent_les_rappels_du_projet(self):
+        for skill, porte in (("cadrage", "porte-1"), ("tickets", "porte-1"), ("livrer", "porte-3")):
+            contenu = texte(f"skills/{skill}/SKILL.md")
+            self.assertIn("R7 du skill projet", contenu, skill)
+            self.assertIn(f"`[{porte}]`", contenu, skill)
+
     def test_les_skills_restent_courts(self):
         for chemin in RACINE.glob("skills/*/SKILL.md"):
             self.assertLessEqual(len(chemin.read_text(encoding="utf-8").splitlines()), 200, chemin)

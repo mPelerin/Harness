@@ -125,7 +125,8 @@ déclarée obsolète" doit être remplie. En standard, toutes les notes restent 
 
 7. **Conception complète : porte 1.** Montrer le récapitulatif (phrase, utilisateurs,
    nombre de stories, contraintes, points sensibles, retraits du périmètre) et les cases
-   "Porte 1" de `_Méthode/Portes.md` encore vides. Si GitHub est déjà initialisé, proposer de finaliser le cadrage dans le dépôt existant. Sinon : "Je crée le dépôt à la racine
+   "Porte 1" de `_Méthode/Portes.md` encore vides, avec les contrôles `[porte-1]` et
+`[cadrage]` du niveau (R7 du skill projet). Si GitHub est déjà initialisé, proposer de finaliser le cadrage dans le dépôt existant. Sinon : "Je crée le dépôt à la racine
    de `<Nom>`, avec les notes, README, .gitignore et AGENTS.md. Rien d'autre. Dites go."
    Sans ce go, rien ne se crée. Preuve : le récapitulatif, le "go" écrit.
 

@@ -60,6 +60,7 @@ Les notes de ticket s'écrivent dans le vault : c'est ce qui prévient Hermès.
 4. **Proposer le découpage. POINT D'ARRÊT.** Un tableau : ordre, titre, story, lot,
    résultat visible, dépend de, sensible, conditions. Chaque condition de chaque story est
    couverte. Une ligne à deux changements est coupée avant de montrer.
+   Joindre les contrôles `[porte-1]` du niveau (R7 du skill projet) qui touchent ces tickets.
    « Go » valide la création en attente. « Lance N » autorise uniquement ce ticket. Preuve : le tableau, et la réponse.
 
 5. **Créer issue puis note, ticket par ticket, dans l'ordre des dépendances.**
