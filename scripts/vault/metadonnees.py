@@ -168,10 +168,13 @@ def _valeur(lignes, debut, apres):
         if (reste and not reste.startswith("#")) or any(not isinstance(x, str) for x in liste):
             raise Refus(f"liste non prise en charge : {tete!r}")
         return liste
-    if tete in ("true", "false"):
-        return tete == "true"
     valeur = _scalaire(tete)
-    return None if valeur in ("", "null", "~") and tete[:1] not in ('"', "'") else valeur
+    if tete[:1] not in ('"', "'"):
+        if valeur in ("true", "false"):
+            return valeur == "true"
+        if valeur in ("", "null", "~"):
+            return None
+    return valeur
 
 
 def lire_entete(texte):

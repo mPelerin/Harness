@@ -140,6 +140,14 @@ class FrontmatterTest(unittest.TestCase):
             {"harness_techno": "l'outil", "harness_fils": ["a", "b:c"], "harness_mobile": None,
              "harness_incubation": False, "harness_risques": []})
 
+    def test_lecture_booleen_avec_commentaire(self):
+        for texte, attendu in (("true", True), ("false", False), ('"true"', "true"),
+                               ("'false'", "false"), ('"true # littéral"', "true # littéral"),
+                               ("true#littéral", "true#littéral"), ("True", "True")):
+            with self.subTest(texte=texte):
+                note = f"---\nharness_incubation: {texte} # commentaire\n---\nharness_incubation: dans le corps\n"
+                self.assertEqual(m.lire_entete(note), {"harness_incubation": attendu})
+
     def test_ecriture_ne_touche_que_les_cles_visees(self):
         neuf = m.ecrire_entete(self.NOTE, {"harness_niveau": "advanced", "harness_incubation": True})
         self.assertEqual(neuf, self.NOTE.replace("harness_niveau: light", "harness_niveau: advanced")
