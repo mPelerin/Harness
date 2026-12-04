@@ -217,6 +217,11 @@ def _texte_sur(texte):
             and not any(c != " " and unicodedata.category(c)[0] in "CZ" for c in texte))
 
 
+def _selecteur_de_variation(c):
+    """Invisible, mais de catégorie Mn : il échappe au contrôle des catégories C."""
+    return 0xFE00 <= ord(c) <= 0xFE0F or 0xE0100 <= ord(c) <= 0xE01EF
+
+
 def parties(relatif):
     """Découpe un chemin relatif en noms sûrs, ou refuse."""
     if not isinstance(relatif, str) or not relatif or relatif.startswith("/") or "\\" in relatif:
@@ -227,7 +232,8 @@ def parties(relatif):
         if nom in ("", ".", "..") or large in (".", "..") or set(large) & {"/", "\\"} or set(nom) & BARRES_TROMPEUSES:
             raise Refus(f"chemin qui sort de la racine : {relatif!r}")
         alphabets = {unicodedata.name(c, "?").split()[0] for c in nom if c.isalpha()} & ALPHABETS
-        if not _texte_sur(nom) or unicodedata.normalize("NFC", nom) != nom or len(alphabets) > 1:
+        if (not _texte_sur(nom) or unicodedata.normalize("NFC", nom) != nom or len(alphabets) > 1
+                or any(map(_selecteur_de_variation, nom))):
             raise Refus(f"nom Unicode trompeur : {relatif!r}")
     return noms
 

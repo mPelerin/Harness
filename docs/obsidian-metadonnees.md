@@ -78,7 +78,7 @@ Le coffre vient de l'autorité. Les réglages `VAULT_PROJETS` et `RACINE_PROJETS
 
 ## Garde
 
-Le garde est la porte d'accès à la racine d'un projet. Il refuse les chemins absolus, `..`, les liens symboliques (même ceux qui restent à l'intérieur), les fichiers à liens durs, la racine remplacée par un lien, les caractères invisibles, les fausses barres obliques, le mélange d'alphabets dans un même nom et deux noms qui ne diffèrent que par la casse ou la forme Unicode.
+Le garde est la porte d'accès à la racine d'un projet. Il refuse les chemins absolus, `..`, les liens symboliques (même ceux qui restent à l'intérieur), les fichiers à liens durs, la racine remplacée par un lien, les caractères invisibles ou sans définition (catégories Unicode Cc, Cf, Cs, Co, Cn), les sélecteurs de variation, les noms hors forme NFC, les fausses barres obliques, le mélange d'alphabets dans un même nom et deux noms qui ne diffèrent que par la casse ou la forme Unicode.
 
 `harness_racine` ne donne aucun droit. La modifier ne change pas l'endroit où le module écrit.
 
@@ -108,7 +108,7 @@ La recherche de collision relit les notes `.md` du coffre, hors dossiers cachés
 
 Seules les formes simples de l'en-tête sont comprises pour les clés `harness_` (texte, vrai ou faux, liste). Toute autre forme est refusée. Un en-tête qui contient une clé complexe (`? `), une ancre (`&`), un alias (`*`), une étiquette (`!`), une directive ou un second document est refusé en entier, même si ces signes ne touchent pas une clé `harness_`. Entre guillemets ou au milieu d'un texte, ils restent permis. Un commentaire placé à l'intérieur d'une liste réécrite disparaît.
 
-Un nom de dossier avec une espace insécable, un emoji composé ou un mélange latin et grec est refusé.
+Un nom de dossier avec une espace insécable, un emoji composé ou à sélecteur de variation, ou un mélange latin et grec est refusé.
 
 Le remplacement garde le mode, les droits étendus (ACL) et les attributs du fichier. Le propriétaire devient le compte qui écrit.
 

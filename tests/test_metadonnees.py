@@ -76,6 +76,13 @@ class GardeTest(CoffreJetable):
                         "Alph\u0430.md", "E\u0301te\u0301.md", "note.md ", "alpha.md", "a\x00.md", "a\nb.md"):
             self.refuse(relatif)
 
+    def test_caracteres_invisibles_et_selecteurs_de_variation(self):
+        (self.coffre / "Alpha" / "ab.md").write_text("x", encoding="utf-8")
+        # sélecteurs de variation (bornes des deux plages), puis catégories Cf, Cc, Cs, Co et Cn
+        for code in (0xFE00, 0xFE0F, 0xE0100, 0xE01EF, 0x200D, 0x85, 0xD800, 0xE000, 0x378):
+            self.refuse(f"a{chr(code)}b.md")
+            self.refuse(f"sous{chr(code)}/ab.md")
+
     def test_racine_remplacee_par_un_lien(self):
         (self.coffre / "Alpha").rmdir()
         (self.coffre / "Alpha").symlink_to(self.dehors, target_is_directory=True)
