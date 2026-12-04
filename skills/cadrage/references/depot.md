@@ -36,9 +36,9 @@ cd "$BASE" && git init -b main && mkdir -p code && touch code/.gitkeep
 ```
 Écrire à la racine :
 - `README.md` : la phrase du projet, et "les documents sont les notes de ce dossier".
-- `.gitignore` : `<Nom> - GitHub.md`, `.env*` (sauf `.env.example`), et selon le type
-  d'appli `code/node_modules/` et `code/.next/` (web), `code/build/` et
-  `code/.gradle/` (Android).
+- `.gitignore` : `<Nom> - GitHub.md`, `.env*` (sauf `.env.example`), et les dossiers
+  produits par la pile choisie dans Contraintes techniques : dépendances, fichiers
+  construits, caches. Rien n'est ajouté pour une pile qui n'est pas choisie.
 - `AGENTS.md`, ce squelette exact, chaque `<...>` rempli depuis les notes :
   `# <Nom>` ; `## Projet` (la phrase) ; `## Utilisateurs` ; `## Où sont les documents`
   (un lien par section `01` à `09`) ; `## Commandes de vérification` ("à définir :

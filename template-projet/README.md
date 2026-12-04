@@ -1,12 +1,14 @@
 # Gabarit de projet
 
-Le socle commun à tous les projets du harness. Vous n'avez rien à copier à la main : la commande `nouveau-projet` le pose dans chaque projet neuf, puis ajoute le profil (`profils/nextjs/`) et les outils MCP (`mcp/`).
+Le socle commun à tous les projets du harness. Il ne suppose aucune technologie. Vous n'avez rien à copier à la main : `nouveau-projet` (ou `scripts/profils.py appliquer`) le pose avec le profil choisi dans `profils/` et les outils MCP (`mcp/`).
 
 ```bash
-nouveau-projet mon-appli
+nouveau-projet mon-appli --profil nextjs
+nouveau-projet mon-api --profil python-api
+nouveau-projet mon-outil --profil autre:rust
 ```
 
-Ce README est remplacé par celui du projet au moment de la création.
+Ce README n'est pas copié dans les projets.
 
 ## Ce qu'il contient
 
@@ -20,11 +22,15 @@ Ce README est remplacé par celui du projet au moment de la création.
 | `.gitignore` | Empêche les fichiers de secrets `.env` d'entrer dans le dépôt. |
 | `LICENCES-TIERS.md` | La licence des textes repris de kit-agents-ia. À garder. |
 
-## Ce que le profil Next.js ajoute
+## Les profils
 
-- Lint, format, tests, hooks Git, et la commande `npm run verifier` qui lance tout.
-- La CI GitHub et Dependabot.
-- Le déploiement Coolify, désactivé par défaut et jamais joué en vrai.
+| Profil | Ce qu'il ajoute |
+| --- | --- |
+| `nextjs` | Lint, format, tests, hooks Git, `npm run verifier`, la CI, Dependabot, et le déploiement Coolify désactivé par défaut et jamais joué en vrai |
+| `python-api` | Démonstration sans Next.js : une petite API, ses tests et la CI, sans bibliothèque à installer |
+| `autre` | Aucun code. Le socle et les questions à trancher au cadrage |
+
+Un profil est un dossier de `profils/` avec un fichier `profil.toml`, et au besoin `racine/` et `code/`.
 
 ## Bon à savoir
 

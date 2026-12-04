@@ -102,7 +102,7 @@ Ajouter une bibliothèque : dire laquelle, pourquoi, son origine et sa version e
 cd code
 <commande d'installation>   # installer les bibliothèques
 <commande de lancement>     # lancer en local
-<commande de vérification>  # tout contrôler d'un coup (profil Next.js : npm run verifier)
+<commande de vérification>  # tout contrôler d'un coup
 ```
 
 Avant de dire "fini" : la commande de vérification passe au vert, et sa dernière ligne est citée.
@@ -111,9 +111,9 @@ Avant de dire "fini" : la commande de vérification passe au vert, et sa derniè
 
 <!-- POURQUOI : l'agent utilise la doc de la bonne version et prouve l'écran lui-même. Réglages dans `.mcp.json` (Claude Code) et `opencode.json` (OpenCode). -->
 
-- **Context7** : avant d'utiliser l'API d'une bibliothèque, lire sa version dans `package.json`, puis sa doc dans Context7. Citer l'identifiant Context7 et la version dans le « Journal de l'agent » de la note du ticket.
+- **Context7** : avant d'utiliser l'API d'une bibliothèque, lire sa version dans le fichier de dépendances de la pile (`package.json`, `pyproject.toml`, `build.gradle`...), puis sa doc dans Context7. Citer l'identifiant Context7 et la version dans le « Journal de l'agent » de la note du ticket.
 - **Playwright** : pour un ticket qui change un écran, lancer l'appli, faire le parcours avec Playwright et prendre une capture. Son nom commence toujours par `.playwright-mcp/` (exemple : `.playwright-mcp/12-accueil.png`), sinon elle tombe à la racine du dépôt. Citer ce chemin dans le « Journal de l'agent » de la note du ticket. Ce que la capture prouve ne va plus dans les étapes Écran de la fiche QA.
-- **Next.js DevTools** : pour une erreur dans un projet Next.js, lancer le serveur de dev, puis lire erreurs, routes et logs avec `nextjs_index` et `nextjs_call`. Citer l'erreur lue dans le « Journal de l'agent » de la note du ticket. Si l'outil propose d'installer un programme (`agent-browser`), refuser et le signaler : le navigateur passe par Playwright.
+<!-- profil -->
 - **Chrome DevTools**, **Agentation**, **Vercel** et **Sentry** sont coupés. Ils s'activent à la demande, pour déboguer, lire les annotations d'écran, suivre un déploiement Vercel ou lire les erreurs en ligne.
 - **Vercel et Sentry en lecture seule.** Lire les déploiements, les logs et les erreurs. Jamais déployer, acheter, changer un réglage ou fermer un ticket par ces outils : la mise en ligne passe par livrer et la porte 3.
 - Aucune clé dans ces fichiers. Seulement le nom de la variable.
@@ -140,7 +140,7 @@ Les tickets vivent dans les Issues GitHub de ce dépôt. L'agent les lit avec `g
 - **Mise en ligne.** Une demande de fusion de `preprod` vers main, fusion normale (pas squash), après le "go" de <prénom> : c'est la porte 3. Elle peut emporter plusieurs tickets.
 - **Fermer le ticket.** Jamais tout seul. Aucun `Closes #` dans les demandes de fusion ni dans les commits. L'agent ferme le ticket à la main, avec un commentaire, après la fusion dans `preprod` acceptée par <prénom>.
 - **Dependabot** vise `preprod`. Exception : ses correctifs de sécurité visent toujours main. L'agent redirige la demande vers `preprod` (`gh pr edit <n> --base preprod`).
-- **La batterie de tests.** `npm run verifier` passe en local et dans la CI, sur chaque demande de fusion. On ne fusionne jamais si `gh pr checks` n'est pas tout vert.
+- **La batterie de tests.** La commande de vérification passe en local et dans la CI, sur chaque demande de fusion. On ne fusionne jamais si `gh pr checks` n'est pas tout vert.
 - **Fusion par squash** d'un ticket dans `preprod`. Un ticket y arrive en un seul commit.
 - **Livré en partie** : on ferme, et on ouvre un ticket neuf pour le reste. Jamais de "presque fini" qui traîne.
 - **Abandonné** : on ferme avec "Close as not planned", avec la raison en commentaire. On garde la trace.
