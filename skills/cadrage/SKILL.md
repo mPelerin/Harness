@@ -32,6 +32,10 @@ précise le regard à adopter. Sur Hermès, affecter une carte par note à ce pr
 `a-faire` devient `brouillon` quand la note est remplie, `valide` quand l'utilisateur l'a
 relue. Une note sans objet prend `obsolete`, avec la raison écrite dedans.
 
+Le niveau du projet (R7 du skill projet) dit les documents à remplir. Une note hors de
+cette liste peut passer `obsolete`, avec la raison "niveau <niveau>". Une note "jamais
+déclarée obsolète" doit être remplie. En standard, toutes les notes restent attendues.
+
 ## Étapes
 
 1. **Situer** (R1 du skill projet). Lire la phase dans la note projet, puis le fichier
@@ -56,6 +60,8 @@ relue. Une note sans objet prend `obsolete`, avec la raison écrite dedans.
    résultat. Confirmer la reformulation, puis recueillir les réponses par séries (étape 4).
    Une fois le nom et le compte confirmés, proposer l'initialisation GitHub. Sur
    accord explicite, suivre [l'initialisation](references/depot.md#initialisation-au-premier-entretien).
+   Si la note projet n'a pas de niveau, mener la [qualification](references/qualification.md) :
+   niveau, modules de risque, mobile, incubation. La technologie se choisit plus tard.
 
 4. **Mener l’entretien par séries, puis écrire en lot.** Lire les notes utiles une
    fois au début de la série. Poser 5 questions indépendantes à la fois, ou 10 à la
@@ -119,7 +125,8 @@ relue. Une note sans objet prend `obsolete`, avec la raison écrite dedans.
 
 7. **Conception complète : porte 1.** Montrer le récapitulatif (phrase, utilisateurs,
    nombre de stories, contraintes, points sensibles, retraits du périmètre) et les cases
-   "Porte 1" de `_Méthode/Portes.md` encore vides. Si GitHub est déjà initialisé, proposer de finaliser le cadrage dans le dépôt existant. Sinon : "Je crée le dépôt à la racine
+   "Porte 1" de `_Méthode/Portes.md` encore vides, avec les contrôles `[porte-1]` et
+`[cadrage]` du niveau (R7 du skill projet). Si GitHub est déjà initialisé, proposer de finaliser le cadrage dans le dépôt existant. Sinon : "Je crée le dépôt à la racine
    de `<Nom>`, avec les notes, README, .gitignore et AGENTS.md. Rien d'autre. Dites go."
    Sans ce go, rien ne se crée. Preuve : le récapitulatif, le "go" écrit.
 

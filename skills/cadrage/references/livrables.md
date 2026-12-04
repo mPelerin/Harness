@@ -22,8 +22,9 @@ personnes par un rôle ou un prénom inventé.
 - Dans **Contraintes techniques**, déterminer le type d'application (landing, web,
   Android, Android et web, service sans écran) d'après les appareils des personas.
   Choisir ensuite la pile d'après les besoins, sans pile par défaut. Indiquer le rôle,
-  l'origine et la version de chaque bibliothèque. Le ticket socle installe uniquement
-  la pile choisie.
+  l'origine et la version de chaque bibliothèque. Enregistrer le choix dans la note
+  projet avec [la qualification](qualification.md), profil connu ou `autre:NOM`. Le
+  ticket socle installe uniquement la pile choisie.
 
 ## Design
 

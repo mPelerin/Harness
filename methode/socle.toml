@@ -1,0 +1,48 @@
+# Le socle : ce qui vaut pour tous les projets, quels que soient le niveau, les modules,
+# la technologie ou l'incubation. Rien ne retire une ligne d'ici : scripts/niveaux.py les ajoute toujours.
+# Ce qui varie est ailleurs : niveaux.toml (niveaux, incubation) et risques.toml (modules).
+#
+# "ou" désigne une porte ou un contrôle qui existe déjà. Ce fichier n'en crée aucun.
+
+# Les portes sont décrites dans portes.md.
+portes = ["porte-1", "porte-2", "porte-3"]
+
+[[controle]]
+ou = "porte-1"
+source = "methode/portes.md"
+texte = "Votre go avant le code. Un ticket sensible (argent, droits d'accès, données personnelles, base de données, nouvelle bibliothèque) attend un second go écrit."
+
+[[controle]]
+ou = "verifier"
+source = "skills/verifier/SKILL.md"
+texte = "La commande de vérification complète, son code de sortie et sa dernière ligne, liés à un commit précis."
+
+[[controle]]
+ou = "revue"
+source = "skills/revue/SKILL.md"
+texte = "Ticket sensible : les 8 angles, et un autre modèle en relecture si l'agent sait en lancer un."
+
+[[controle]]
+ou = "revue"
+source = "skills/revue/SKILL.md"
+texte = "Avec RELECTEUR_HERMES renseigné, la revue Hermès reste obligatoire sur les cartes de code."
+
+[[controle]]
+ou = "porte-2"
+source = "methode/portes.md"
+texte = "Votre go écrit après le test, avec une CI toute verte. Le contrôle de structure du dépôt (controles-depot.yml) en fait partie."
+
+[[controle]]
+ou = "porte-3"
+source = "methode/portes.md"
+texte = "La fusion de preprod vers main attend votre go écrit. Le retour arrière est écrit."
+
+[[controle]]
+ou = "porte-2"
+source = "methode/portes.md"
+texte = "Aucun secret dans la conversation, le code, les commits ou la demande de fusion."
+
+[[controle]]
+ou = "pre-vol"
+source = "scripts/pre-vol.sh"
+texte = "Avant de lancer la nuit ou de déléguer, pre-vol --strict ne montre aucun blocage."

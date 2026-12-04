@@ -1,0 +1,63 @@
+# Les modules de risque. Un projet en active zéro, un ou plusieurs (harness_risques).
+# Ils sont indépendants : aucun n'en demande un autre, l'ordre ne change rien.
+# Un module ne fait qu'ajouter, quel que soit le niveau, incubation comprise.
+#
+#   question      posée au cadrage pour décider de l'activer
+#   revue_angles  angles du skill revue ajoutés
+#   documents     notes à remplir, qui ne peuvent pas être déclarées obsolètes
+#   controle      rappels attachés à une porte ou à un contrôle existant
+
+[donnees-personnelles]
+titre = "Données personnelles"
+question = "Le projet collecte, stocke ou affiche des informations sur des personnes ?"
+revue_angles = [4, 5]
+documents = ["Juridique et données", "Données", "Sécurité"]
+controle = [
+  { ou = "porte-1", texte = "Un ticket qui touche à des données personnelles le dit, et attend un second go avant le code." },
+  { ou = "porte-2", texte = "Les données d'essai sont inventées. Sans compte utilisateur, la collecte est essayée telle quelle : rien de ce qui est saisi ne reste visible au visiteur suivant. Si le projet a une authentification, deux comptes de test montrent que l'un ne voit pas les données de l'autre." },
+  { ou = "revue", texte = "Rien de personnel dans les journaux, rien de trop à l'écran. La note Juridique et données donne la règle." },
+]
+
+[paiement]
+titre = "Paiement"
+question = "Le projet encaisse, rembourse ou calcule de l'argent ?"
+revue_angles = [2, 3, 4, 6]
+documents = ["Sécurité", "Juridique et données", "Coûts"]
+controle = [
+  { ou = "porte-1", texte = "Un ticket qui touche à l'argent le dit, et attend un second go avant le code." },
+  { ou = "porte-2", texte = "Le chemin qui doit échouer est testé : paiement refusé et double clic." },
+  { ou = "verifier", texte = "Chaque montant calculé a un test, avec une valeur limite." },
+  { ou = "porte-3", texte = "La commande de retour arrière est écrite et le changement de base, s'il y en a un, appliqué avant le code." },
+]
+
+[authentification]
+titre = "Authentification"
+question = "Le projet a des comptes, des mots de passe ou des droits différents selon la personne ?"
+revue_angles = [3, 4]
+documents = ["Sécurité", "Données"]
+controle = [
+  { ou = "porte-1", texte = "Un ticket qui touche aux droits d'accès le dit, et attend un second go avant le code." },
+  { ou = "porte-2", texte = "Le mauvais compte est essayé : il est refusé. Avec deux comptes de test, l'un ne voit pas les données de l'autre." },
+  { ou = "revue", texte = "Les droits sont vérifiés côté serveur, pas seulement à l'écran." },
+]
+
+[publication-publique]
+titre = "Publication publique"
+question = "Une partie du projet sera visible par n'importe qui sur Internet ou dans un magasin d'applications ?"
+revue_angles = [4, 8]
+documents = ["Juridique et données", "Déploiement"]
+controle = [
+  { ou = "revue", texte = "Rien de privé n'est visible sans connexion : pages, fichiers, messages d'erreur." },
+  { ou = "porte-2", texte = "Les étapes Écran sont déroulées sur ordinateur et sur téléphone." },
+  { ou = "porte-3", texte = "La preuve montre la bonne version en ligne, et les erreurs sont regardées dans l'heure." },
+]
+
+[mobile]
+titre = "Mobile"
+question = "Un défaut sur téléphone bloquerait-il les utilisateurs ?"
+revue_angles = [2, 8]
+documents = ["Expérience (UX)", "Écrans et états"]
+controle = [
+  { ou = "porte-2", texte = "Les étapes Écran sont déroulées sur téléphone, avec une coupure de réseau." },
+  { ou = "verifier", texte = "Ce qui demande un téléphone réel reste \"non vérifié\" tant que personne ne l'a essayé." },
+]
