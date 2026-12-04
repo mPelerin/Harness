@@ -24,6 +24,7 @@ const entreeOuvrir = schema(
   { cible: schemaCible, brief: chaine(500, { pattern: '\\S' }), mission_id: uuid }, ['cible', 'brief'],
 );
 const entreeMission = schema({ mission_id: uuid });
+const entreeVide = schema({});
 const vueMission = {
   mission_id: uuid, session_hermes: { type: 'string' }, ...schemaCible.properties,
   etat: enumeration('en_cours', 'terminee', 'echouee', 'incertaine'),
@@ -32,6 +33,7 @@ const vueMission = {
 };
 const sortie = schema(vueMission);
 const sortieResultat = schema({ ...vueMission, resultat: { type: 'string' } }, Object.keys(vueMission));
+const sortieDeclenchement = schema({ ...vueMission, rattachement_projet: enumeration('non_prouve') });
 
 const tool = (name, description, inputSchema, outputSchema, readOnlyHint) => ({
   name, description, inputSchema, outputSchema,
@@ -46,6 +48,10 @@ const tools = [
     entreeMission, sortie, true),
   tool('hermes_mission_resultat', 'Lire à la demande le résultat d\'une mission ouverte dans ce fil.',
     entreeMission, sortieResultat, true),
+  tool('hermes_test_declencher',
+    'Lancer l\'essai Hermès figé de ce fil, sans argument, sur demande de la personne. Rappeler l\'outil retrouve '
+    + 'la même mission. Le rattachement natif au projet n\'est pas prouvé. Le résultat se lit seulement par consultation.',
+    entreeVide, sortieDeclenchement, false),
 ];
 
 const messages = {
@@ -60,6 +66,7 @@ const messages = {
   BRIEF_DIFFERENT: 'Cette mission existe avec un autre brief. Aucune nouvelle exécution.',
   CAPACITE_ATTEINTE: 'Capacité de test atteinte.',
   HERMES_INDISPONIBLE: 'Lecture Hermès indisponible. Réessayez la consultation.',
+  CLE_INDISPONIBLE: 'Clé Hermès indisponible. Aucune requête envoyée.',
 };
 const refus = (code) => ({
   isError: true, structuredContent: { code }, content: [{ type: 'text', text: messages[code] }],
@@ -95,14 +102,18 @@ export function chargerCible(chemin) {
   return Object.freeze(cible);
 }
 
-export function createDispatcher({ cible, hermes, clock = Date.now, trace = () => {} } = {}) {
+export function createDispatcher({ cible, hermes, declencheur, clock = Date.now, trace = () => {} } = {}) {
   if (!conforme(schemaCible, cible)) throw new Error('CIBLE_ABSENTE');
   if (!hermes) throw new Error('HERMES_ABSENT');
   if (hermes.mode !== 'faux' && champsCible.some((champ) => cible[champ] !== cibleReference[champ])) {
     throw new Error('CIBLE_NON_CONFORME : hors faux Hermès, seule la cible de référence est admise.');
   }
+  if (!declencheur) throw new Error('DECLENCHEUR_ABSENT');
   // shortcut: missions en mémoire, un redémarrage les oublie ; les persister avant tout envoi réel.
   const missions = new Map();
+  // Une entrée par fil, jamais retirée : une seule exécution par fil tant que le serveur tourne.
+  // shortcut: un redémarrage rend un essai à chaque fil ; persister avant tout usage au-delà du test.
+  const declenchements = new Map();
   const sel = randomBytes(32);
   // Code repris du serveur servi, avec ses propres missions et son propre sel : rien n'est partagé.
   const synthetique = creerSynthetique({ clock, trace });
@@ -113,20 +124,56 @@ export function createDispatcher({ cible, hermes, clock = Date.now, trace = () =
     return createHmac('sha256', sel).update(JSON.stringify(fil)).digest('hex');
   }
 
-  const identifiants = ({ mission_id }) => ({
-    mission_id, session_hermes: `poc06-${mission_id}`, projet_id: cible.projet_id, dossier: cible.dossier,
+  // Les missions du déclencheur portent la cible figée et leur propre port.
+  const identifiants = ({ mission_id, visee = cible }) => ({
+    mission_id, session_hermes: `poc06-${mission_id}`, projet_id: visee.projet_id, dossier: visee.dossier,
   });
 
   function vue(mission, supplement = {}) {
-    const essai = hermes.mode === 'faux' ? ' Essai avec un faux Hermès, aucune exécution réelle.' : '';
+    const { port = hermes, visee } = mission;
+    const reserve = visee ? ' Rattachement natif au projet non prouvé.' : '';
+    const essai = port.mode === 'faux' ? ' Essai avec un faux Hermès, aucune exécution réelle.' : '';
     return {
       structuredContent: {
-        ...identifiants(mission), profil: cible.profil, etat: mission.etat, restitution: 'consultation',
-        hermes: hermes.mode, expire_a: new Date(mission.expireA).toISOString(), ...supplement,
+        ...identifiants(mission), profil: (visee ?? cible).profil, etat: mission.etat, restitution: 'consultation',
+        hermes: port.mode, expire_a: new Date(mission.expireA).toISOString(), ...supplement,
       },
       content: [{ type: 'text', text: `Mission ${mission.etat}. Restitution par consultation : `
-        + `le résultat se lit quand ce fil le demande.${essai}` }],
+        + `le résultat se lit quand ce fil le demande.${reserve}${essai}` }],
     };
+  }
+
+  async function declencher(args, fil, now) {
+    if (args !== undefined && !conforme(entreeVide, args)) return refus('ENTREE_INVALIDE');
+    // Aucun await entre la recherche et l'inscription : un fil ne produit qu'un envoi.
+    let mission = declenchements.get(fil);
+    if (mission && now >= mission.expireA) return refus('MISSION_INDISPONIBLE');
+    if (!mission) {
+      if (declenchements.size >= capacite) return refus('CAPACITE_ATTEINTE');
+      mission = {
+        mission_id: randomUUID(), fil, etat: 'incertaine', expireA: now + duree,
+        port: declencheur, visee: cibleReference,
+      };
+      declenchements.set(fil, mission);
+      const ids = identifiants(mission);
+      trace({ at: now, evenement: 'declenchement', ...ids, hermes: declencheur.mode });
+      mission.envoi = (async () => {
+        try {
+          mission.run_id = (await declencheur.declencher(mission.mission_id)).run_id;
+          mission.etat = 'en_cours';
+        } catch (erreur) {
+          // Sans clé rien n'est parti : le fil garde son essai. Tout autre échec interdit un renvoi.
+          if (erreur?.code === 'CLE_INDISPONIBLE') {
+            declenchements.delete(fil);
+            return erreur.code;
+          }
+          trace({ at: now, evenement: 'envoi_incertain', ...ids });
+        }
+        return null;
+      })();
+    }
+    const echec = await mission.envoi;
+    return echec ? refus(echec) : vue(mission, { rattachement_projet: 'non_prouve' });
   }
 
   async function ouvrir(args, fil, now) {
@@ -170,14 +217,16 @@ export function createDispatcher({ cible, hermes, clock = Date.now, trace = () =
     return vue(mission);
   }
 
-  async function consulter(name, args, fil) {
+  async function consulter(name, args, fil, now) {
     if (!conforme(entreeMission, args)) return refus('ENTREE_INVALIDE');
-    const mission = missions.get(args.mission_id);
-    if (!mission || mission.fil !== fil) return refus('MISSION_INDISPONIBLE');
+    const mission = missions.get(args.mission_id)
+      ?? [...declenchements.values()].find((m) => m.mission_id === args.mission_id);
+    if (!mission || mission.fil !== fil || now >= mission.expireA) return refus('MISSION_INDISPONIBLE');
+    const { port = hermes } = mission;
     try {
-      if (mission.run_id) mission.etat = (await hermes.suivre(mission.run_id)).etat;
+      if (mission.run_id) mission.etat = (await port.suivre(mission.run_id)).etat;
       if (name !== 'hermes_mission_resultat' || mission.etat !== 'terminee') return vue(mission);
-      return vue(mission, { resultat: (await hermes.resultat(mission.run_id)).texte });
+      return vue(mission, { resultat: (await port.resultat(mission.run_id)).texte });
     } catch {
       return refus('HERMES_INDISPONIBLE');
     }
@@ -195,7 +244,8 @@ export function createDispatcher({ cible, hermes, clock = Date.now, trace = () =
     if (!fil) reponse = refus('FIL_ABSENT');
     else if (outil === 'inconnu') reponse = refus('OUTIL_INCONNU');
     else if (outil === 'hermes_mission_ouvrir') reponse = await ouvrir(args, fil, now);
-    else reponse = await consulter(outil, args, fil);
+    else if (outil === 'hermes_test_declencher') reponse = await declencher(args, fil, now);
+    else reponse = await consulter(outil, args, fil, now);
     if (reponse.isError) trace({ at: now, evenement: 'refus', outil, code: reponse.structuredContent.code });
     return reponse;
   }

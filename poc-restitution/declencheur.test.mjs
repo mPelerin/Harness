@@ -6,7 +6,8 @@ import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, test } from 'node:test';
-import { URL_RUNS, declencheurReel, fauxHermes } from './hermes.mjs';
+import { URL_RUNS, declencheurReel, fauxHermes, hermesReel } from './hermes.mjs';
+import { createDispatcher } from './server.mjs';
 
 const dossierTemp = mkdtempSync(join(tmpdir(), 'poc06-'));
 after(() => rmSync(dossierTemp, { recursive: true, force: true }));
@@ -111,4 +112,158 @@ test('faux déclencheur : session dérivée, aucun brief gardé', async () => {
   const { run_id } = await port.declencher(id);
   assert.equal(port.executions.get(run_id).session, `poc06-${id}`);
   assert.deepEqual(await port.suivre(run_id), { etat: 'terminee' });
+});
+
+const reference = {
+  projet_id: 'p_1cebc2e2', dossier: '/srv/paseo-phase-06/lot2-espace-test', profil: 'orchestrator',
+};
+const filA = { 'openai/session': 'fil-a', 'openai/subject': 'personne' };
+const filB = { 'openai/session': 'fil-b', 'openai/subject': 'personne' };
+const outilTest = 'hermes_test_declencher';
+
+// Pont en mode réel : port des trois outils fermé, transport du déclencheur branché sur le faux serveur.
+async function pontReel(t, { repondre, cheminCle = fichier(cle) } = {}) {
+  const serveur = await fauxServeur(t, repondre ?? ((requete, reponse) => reponse.end(requete.method === 'POST'
+    ? '{"run_id":"run_1","status":"started"}' : '{"status":"completed","output":"Bonjour."}')));
+  const horloge = { maintenant: 0 };
+  const traces = [];
+  const dispatch = createDispatcher({
+    cible: reference, hermes: hermesReel({ cheminCle }),
+    declencheur: declencheurReel({ cheminCle, envoyer: serveur.envoyer }),
+    clock: () => horloge.maintenant, trace: (e) => traces.push(e),
+  });
+  const rpc = async (method, params) => (await dispatch({ jsonrpc: '2.0', id: 1, method, params })).result;
+  const outil = (name, args, meta = filA, extra = {}) => rpc('tools/call', { name, arguments: args, _meta: meta, ...extra });
+  return { ...serveur, horloge, traces, rpc, outil, declencher: (meta, args = {}) => outil(outilTest, args, meta) };
+}
+const postes = (recues) => recues.filter((r) => r.method === 'POST');
+
+test('déclencheur : annoncé avec une entrée vide et stricte', async (t) => {
+  const { rpc } = await pontReel(t);
+  const outil = (await rpc('tools/list')).tools.find((o) => o.name === outilTest);
+  assert.deepEqual(outil.inputSchema, { type: 'object', properties: {}, required: [], additionalProperties: false });
+  assert.equal(outil.outputSchema.additionalProperties, false);
+  assert.equal(outil._meta, undefined);
+  assert.throws(() => createDispatcher({ cible: reference, hermes: fauxHermes() }), /DECLENCHEUR_ABSENT/);
+});
+
+test('déclencheur : un fil, un seul POST, même sous appels simultanés', async (t) => {
+  const { declencher, recues, traces } = await pontReel(t);
+  const reponses = await Promise.all([declencher(), declencher(), declencher(), declencher()]);
+  reponses.push(await declencher(), await declencher(filA, undefined));
+  const [premiere] = reponses;
+  const vue = premiere.structuredContent;
+  assert.match(vue.mission_id, /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
+  for (const reponse of reponses) assert.equal(reponse.structuredContent.mission_id, vue.mission_id);
+  assert.equal(postes(recues).length, 1);
+  assert.equal(vue.session_hermes, `poc06-${vue.mission_id}`);
+  assert.deepEqual([vue.profil, vue.projet_id, vue.dossier], [reference.profil, reference.projet_id, reference.dossier]);
+  assert.deepEqual([vue.etat, vue.restitution, vue.hermes, vue.rattachement_projet],
+    ['en_cours', 'consultation', 'reel', 'non_prouve']);
+  assert.match(premiere.content[0].text, /Rattachement natif au projet non prouvé/);
+  assert.ok(!JSON.stringify([reponses, traces]).includes(cle));
+});
+
+test('déclencheur : aucune lecture ni remise sans demande, résultat par consultation', async (t) => {
+  const { declencher, outil, recues } = await pontReel(t);
+  const { mission_id } = (await declencher()).structuredContent;
+  await new Promise((resolve) => setTimeout(resolve, 100));
+  assert.deepEqual(recues.map((r) => r.method), ['POST']);
+  const etat = await outil('hermes_mission_etat', { mission_id });
+  assert.equal(etat.structuredContent.etat, 'terminee');
+  assert.equal('resultat' in etat.structuredContent, false);
+  const fin = await outil('hermes_mission_resultat', { mission_id });
+  assert.equal(fin.structuredContent.resultat, 'Bonjour.');
+  assert.equal(fin.structuredContent.restitution, 'consultation');
+  assert.equal('rattachement_projet' in fin.structuredContent, false);
+  assert.match(fin.content[0].text, /Rattachement natif au projet non prouvé/);
+  assert.equal(postes(recues).length, 1);
+});
+
+test('déclencheur : seul le fil d\'origine lit la mission', async (t) => {
+  const { declencher, outil, recues } = await pontReel(t);
+  const { mission_id } = (await declencher(filA)).structuredContent;
+  for (const nom of ['hermes_mission_etat', 'hermes_mission_resultat']) {
+    for (const meta of [filB, { ...filA, 'openai/subject': 'autre' }]) {
+      const etrangere = await outil(nom, { mission_id }, meta);
+      assert.equal(etrangere.content[0].text, 'Mission indisponible dans ce fil.');
+      assert.deepEqual(etrangere, await outil(nom, { mission_id: randomUUID() }, meta));
+    }
+  }
+  assert.equal(recues.length, 1);
+  assert.equal((await outil('mission_test_etat', { missionId: mission_id })).content[0].text,
+    'Mission indisponible dans ce fil.');
+  const autre = (await declencher(filB)).structuredContent;
+  assert.notEqual(autre.mission_id, mission_id);
+  assert.equal(postes(recues).length, 2);
+});
+
+test('déclencheur : fil incomplet ou argument quelconque, aucune requête', async (t) => {
+  const { outil, declencher, recues, adresses } = await pontReel(t);
+  for (const meta of [{}, { 'openai/session': 'seule' }, { 'openai/subject': 'seul' }, { ...filA, 'openai/subject': '' }]) {
+    assert.equal((await declencher(meta)).structuredContent.code, 'FIL_ABSENT');
+  }
+  for (const args of [null, [], 'texte', 1, { brief: 'Autre.' }, { cible: reference }, { mission_id: randomUUID() },
+    { prompt: { $ne: null } }, { profil: 'verifier' }, JSON.parse('{"__proto__":{"brief":"x"}}'),
+    JSON.parse('{"constructor":1}')]) {
+    assert.equal((await declencher(filA, args)).structuredContent.code, 'ENTREE_INVALIDE', JSON.stringify(args));
+  }
+  assert.equal(adresses.length + recues.length, 0);
+  assert.equal((await outil('hermes_mission_ouvrir', { cible: reference, brief: 'Dire bonjour.' }))
+    .structuredContent.code, 'RATTACHEMENT_NON_PROUVE');
+  assert.equal(recues.length, 0);
+});
+
+test('déclencheur : rien de l\'appelant n\'entre dans la requête', async (t) => {
+  const { outil, recues, adresses } = await pontReel(t);
+  const marque = 'HOSTILE-' + randomBytes(6).toString('hex');
+  const meta = JSON.parse(JSON.stringify({ 'openai/session': marque, 'openai/subject': marque,
+    Authorization: marque, 'Idempotency-Key': marque, brief: marque, cible: { dossier: marque } }));
+  const extra = JSON.parse(`{"__proto__":{"x":"${marque}"},"headers":{"Authorization":"${marque}"},`
+    + `"cible":"${marque}","session_id":"${marque}","input":"${marque}","url":"http://${marque}"}`);
+  const { mission_id } = (await outil(outilTest, {}, meta, extra)).structuredContent;
+  assert.deepEqual(adresses, [URL_RUNS]);
+  const [recue] = recues;
+  assert.ok(recue.corps.equals(Buffer.from(`{"input":"Dire bonjour.","session_id":"poc06-${mission_id}"}`)));
+  assert.equal(recue.entetes['idempotency-key'], mission_id);
+  assert.equal(recue.autorise, true);
+  assert.ok(!JSON.stringify([recue.url, recue.entetes, String(recue.corps)]).includes(marque));
+});
+
+test('déclencheur : sans clé, refus sans requête, et le fil garde son essai', async (t) => {
+  const cheminCle = join(dossierTemp, randomUUID());
+  const { declencher, recues } = await pontReel(t, { cheminCle });
+  for (const reponse of await Promise.all([declencher(), declencher()])) {
+    assert.equal(reponse.structuredContent.code, 'CLE_INDISPONIBLE');
+    assert.ok(!reponse.content[0].text.includes(cheminCle));
+  }
+  assert.equal(recues.length, 0);
+  writeFileSync(cheminCle, cle, { mode: 0o600 });
+  assert.equal((await declencher()).structuredContent.etat, 'en_cours');
+  assert.equal(recues.length, 1);
+});
+
+test('déclencheur : envoi au sort inconnu, jamais renvoyé', async (t) => {
+  const { declencher, recues, traces } = await pontReel(t, { repondre: (_, r) => { r.writeHead(500).end(cle); } });
+  const premiere = await declencher();
+  assert.equal(premiere.structuredContent.etat, 'incertaine');
+  assert.equal((await declencher()).structuredContent.mission_id, premiere.structuredContent.mission_id);
+  assert.equal(recues.length, 1);
+  assert.ok(!JSON.stringify([premiere, traces]).includes(cle));
+});
+
+test('déclencheur : après expiration, le même fil ne relance rien', async (t) => {
+  const { declencher, outil, horloge, recues } = await pontReel(t);
+  const { mission_id } = (await declencher()).structuredContent;
+  horloge.maintenant = 60 * 60 * 1000;
+  assert.equal((await declencher()).structuredContent.code, 'MISSION_INDISPONIBLE');
+  assert.equal((await outil('hermes_mission_resultat', { mission_id })).structuredContent.code, 'MISSION_INDISPONIBLE');
+  assert.equal(recues.length, 1);
+});
+
+test('déclencheur : nombre total d\'exécutions borné', async (t) => {
+  const { declencher, recues } = await pontReel(t);
+  for (let i = 0; i < 100; i += 1) await declencher({ ...filA, 'openai/session': `fil-${i}` });
+  assert.equal((await declencher()).structuredContent.code, 'CAPACITE_ATTEINTE');
+  assert.equal(recues.length, 100);
 });

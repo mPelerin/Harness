@@ -31,7 +31,7 @@ const filB = { 'openai/session': 'fil-b', 'openai/subject': 'personne' };
 
 function pont({ hermes = fauxHermes(), ...options } = {}) {
   const traces = [];
-  const dispatch = createDispatcher({ cible, hermes, trace: (e) => traces.push(e), ...options });
+  const dispatch = createDispatcher({ cible, hermes, declencheur: hermes, trace: (e) => traces.push(e), ...options });
   const outil = async (name, args, meta = filA) => (await dispatch({
     jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args, _meta: meta },
   })).result;
@@ -64,11 +64,11 @@ test('un mauvais fichier passé comme cible ne ressort pas dans l\'erreur', () =
   });
 });
 
-test('trois outils, tous bornés par un schéma strict', async () => {
+test('outils Hermès, tous bornés par un schéma strict', async () => {
   const { dispatch } = pont();
   const outils = await outilsHermes(dispatch);
   assert.deepEqual(outils.map((t) => t.name),
-    ['hermes_mission_ouvrir', 'hermes_mission_etat', 'hermes_mission_resultat']);
+    ['hermes_mission_ouvrir', 'hermes_mission_etat', 'hermes_mission_resultat', 'hermes_test_declencher']);
   for (const { inputSchema, outputSchema } of outils) {
     assert.equal(inputSchema.additionalProperties, false);
     assert.equal(outputSchema.additionalProperties, false);

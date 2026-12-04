@@ -1,6 +1,6 @@
 import { createServer } from 'node:http';
 import { parseArgs } from 'node:util';
-import { fauxHermes, hermesReel } from './hermes.mjs';
+import { declencheurReel, fauxHermes, hermesReel } from './hermes.mjs';
 import { chargerCible, createDispatcher } from './server.mjs';
 
 const { values } = parseArgs({
@@ -15,9 +15,11 @@ if (values.faux && port === 18761) throw new Error('Le port 18761 est réservé 
 
 const trace = (entry) => process.stderr.write(JSON.stringify(entry) + '\n');
 const allowedOrigins = new Set(['https://chatgpt.com', 'https://platform.openai.com']);
+const hermes = values.faux ? fauxHermes({ delaiMs: 3000 }) : hermesReel({ cheminCle: values.cle });
 const dispatch = createDispatcher({
   cible: chargerCible(values.cible),
-  hermes: values.faux ? fauxHermes({ delaiMs: 3000 }) : hermesReel({ cheminCle: values.cle }),
+  hermes,
+  declencheur: values.faux ? hermes : declencheurReel({ cheminCle: values.cle }),
   trace,
 });
 
