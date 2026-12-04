@@ -128,3 +128,5 @@ Telegram, ce qui n'est pas fait.
 - Confier du code à `orchestrator`, `verifier`, un profil `synthetic` ou absent.
 - Créer, modifier ou supprimer un profil. Changer un réglage de Coolify.
 - Lire, afficher ou inventer un secret. Dire "en préprod" sans la sortie citée.
+
+Quand le codeur et le relecteur de la carte peuvent changer de fournisseur selon la matrice, passer `auto` à `--provider` et `--code-provider` de `verifier-revue-hermes.py`, au lieu des valeurs de `harness.conf`.

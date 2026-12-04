@@ -41,8 +41,9 @@ def verifier_session(home, profil, session, fournisseur):
             ).fetchone()
     except sqlite3.Error:
         raise RevueRefusee("preuve de session Hermès indisponible") from None
-    if not route or not route[0] or route[1] != fournisseur or (route[2] or 0) < 1:
+    if not route or not route[0] or not isinstance(route[1], str) or not route[1] or (fournisseur != "auto" and route[1] != fournisseur) or (route[2] or 0) < 1:
         raise RevueRefusee("appel du fournisseur attendu non prouvé pour " + profil)
+    return route[1]
 
 
 def verifier(carte, identifiant, commit, relecteur, fournisseur, fournisseur_code, home):
@@ -68,8 +69,10 @@ def verifier(carte, identifiant, commit, relecteur, fournisseur, fournisseur_cod
         raise RevueRefusee("approbation explicite absente")
     if demande.get("commit") != commit or verdict.get("commit") != commit:
         raise RevueRefusee("le verdict ne porte pas sur le commit à livrer")
-    verifier_session(home, code["profile"], demande.get("worker_session_id"), fournisseur_code)
-    verifier_session(home, relecteur, verdict.get("worker_session_id"), fournisseur)
+    fournisseur_code_reel = verifier_session(home, code["profile"], demande.get("worker_session_id"), fournisseur_code)
+    fournisseur_revue_reel = verifier_session(home, relecteur, verdict.get("worker_session_id"), fournisseur)
+    if fournisseur_code_reel == fournisseur_revue_reel:
+        raise RevueRefusee("les fournisseurs réels doivent être distincts")
 
 
 def main():
@@ -85,7 +88,7 @@ def main():
     noms = (args.board, args.reviewer, args.card, args.provider, args.code_provider)
     if not all(NOM.fullmatch(v) for v in noms) or not COMMIT.fullmatch(args.commit):
         parser.error("tableau, profil, carte ou commit invalide")
-    if args.provider == args.code_provider:
+    if args.provider == args.code_provider and args.provider != "auto":
         parser.error("le codeur et le relecteur doivent utiliser des fournisseurs distincts")
     hermes = shutil.which("hermes") or str(Path.home() / ".local/bin/hermes")
     try:

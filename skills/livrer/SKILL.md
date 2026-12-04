@@ -182,3 +182,5 @@ le commit mémoire de la note. Mise en ligne : la preuve HTTP, les quatre notes 
 - Commiter du code sur `main` ou `preprod`. Supprimer `preprod`.
 - Dire "en ligne" ou "ça marche" sans la sortie citée.
 - Lire un `.env` ou un secret. Changer un réglage de Docker, de Coolify ou du dépôt.
+
+Quand le codeur et le relecteur de la carte peuvent changer de fournisseur selon la matrice, passer `auto` à `--provider` et `--code-provider` de `verifier-revue-hermes.py`, au lieu des valeurs de `harness.conf`.

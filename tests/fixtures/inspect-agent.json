@@ -1,0 +1,43 @@
+{
+  "Id": "e725c541-d4fb-4c3a-8b53-cf38182687f1",
+  "Name": "EQ moteur : routage quotas (Terra M)",
+  "Provider": "codex",
+  "Model": "gpt-6.1-terra",
+  "Thinking": "medium",
+  "Status": "idle",
+  "Archived": false,
+  "ArchivedAt": null,
+  "Mode": "auto-review",
+  "Cwd": "/srv/equilibrage-abonnements/moteur",
+  "CreatedAt": "2026-12-04T15:48:23.733Z",
+  "UpdatedAt": "2026-12-04T15:52:51.939Z",
+  "LastUsage": {
+    "InputTokens": 47043,
+    "OutputTokens": 320,
+    "CachedTokens": 46848,
+    "CostUsd": 0
+  },
+  "Capabilities": {
+    "Streaming": true,
+    "Persistence": true,
+    "DynamicModes": false,
+    "McpServers": true
+  },
+  "AvailableModes": [
+    {
+      "id": "auto",
+      "label": "Default Permissions"
+    },
+    {
+      "id": "auto-review",
+      "label": "Auto-review"
+    },
+    {
+      "id": "full-access",
+      "label": "Full Access"
+    }
+  ],
+  "PendingPermissions": [],
+  "Worktree": null,
+  "ParentAgentId": null
+}

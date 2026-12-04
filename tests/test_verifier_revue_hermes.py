@@ -53,6 +53,17 @@ class VerifierRevueHermesTest(unittest.TestCase):
         self.carte["runs"][-1]["metadata"] = json.dumps(self.carte["runs"][-1]["metadata"])
         self.verifier()
 
+    def test_auto_fournisseurs_reels(self):
+        def verifier():
+            REVUE.verifier(self.carte, "t_test", SHA, "reviewer", "auto", "auto", self.home)
+        verifier()
+        self.session("reviewer", "session-revue", "modele-revue", FOURNISSEUR_CODE)
+        with self.assertRaisesRegex(REVUE.RevueRefusee, "distincts"):
+            verifier()
+        self.carte["runs"][-1]["metadata"]["worker_session_id"] = "absente"
+        with self.assertRaisesRegex(REVUE.RevueRefusee, "non prouvé"):
+            verifier()
+
     def test_refuse_un_sha_different(self):
         with self.assertRaisesRegex(REVUE.RevueRefusee, "commit à livrer"):
             self.verifier("b" * 40)

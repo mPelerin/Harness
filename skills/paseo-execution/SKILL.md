@@ -23,7 +23,7 @@ pas un profil par rôle.
 ## Réutilisé, rien de recréé
 `feature`, `livrer`, `revue`, `verifier` (méthode et portes), le skill de pilotage Paseo de l'orchestrateur
 s'il existe (commandes, hors politique de cette V0.1), `methode/portes.md`, `pre-vol.sh` (prérequis).
-Neuf ici : 8 scripts, 2 briefs et 1 fiche pilote, 1 matrice, 2 références. Tout s'exécute sous le compte non root qui possède
+Ici : scripts, 2 briefs et 1 fiche pilote, 1 matrice, 2 références. Tout s'exécute sous le compte non root qui possède
 les dépôts : `sudo -n -u <compte> -H bash <chemin>/scripts/<script>.sh ...` (les scripts refusent root).
 
 ## Deux modes, jamais ensemble
@@ -33,7 +33,7 @@ Disponible ne veut pas dire activé. `scripts/paseo-contexte.sh` donne le mode, 
 
 | Contexte | Orchestrer ? |
 | --- | --- |
-| **Orchestré** : session Hermès (mode principal). Hermès délègue, Claude Code développe, Codex relit. | Oui |
+| **Orchestré** : session Hermès (mode principal). Hermès délègue au spécialiste, qui route les exécutants et les revues. | Oui |
 | **Autonome** : l'utilisateur a lancé Claude Code lui-même avec `PASEO_EXEC_AUTONOME=1` et demande `paseo-execution`. | Oui : activation ET `--demande-explicite`, sans orchestration Hermès active |
 | **Délégué** : agent Claude ou Codex lancé par Paseo ou par Hermès (dev, correction, revue). | Non |
 | **Indéterminé** : chaîne de processus illisible, ou toute erreur de classement. | Non |
@@ -57,6 +57,7 @@ Disponible ne veut pas dire activé. `scripts/paseo-contexte.sh` donne le mode, 
   passent. Entrée illisible ou crochet en erreur = refus, dans tous les contextes. Réglage de `~/.claude/settings.json`, à valider par l'utilisateur :
   `paseo-installer-crochet.sh --essai`, puis sans `--essai` (sauvegarde, aucun doublon, `--retirer` n'enlève que
   ce crochet). Codex : `paseo-installer-crochet.sh --codex` écrit le bloc sur la sortie standard, rien d'autre.
+- Le crochet refuse Opus, Astra et les modes bypass ou full access dans `run` et `send`, même en contexte orchestré. Il ne voit pas le rôle ; utiliser `paseo-controle-lancement.py` pour les autres règles.
 - Garde-fou contre l'erreur, pas une frontière de sécurité. Voies non fermées, garanties de l'auditeur Codex et
   points d'arbitrage : `references/limites-antirecursion.md`.
 
@@ -73,18 +74,24 @@ Disponible ne veut pas dire activé. `scripts/paseo-contexte.sh` donne le mode, 
   auprès du démon avant le lancement. Ne substituer aucun modèle ni effort sans accord.
 
 ## Étapes
+Hermès choisit le spécialiste via `profile_routes` selon la matrice des profils. Le spécialiste choisit
+l'exécutant Paseo avec `paseo-routage.py choisir`, contrôle son lancement et vérifie après chaque
+lancement le runtime avec `paseo-controle-lancement.py runtime`. Entre réflexion stratégique et
+préparation technique, le profil `reviewer` réalise une revue préventive indépendante selon la
+complexité et le risque, avec sécurité si nécessaire. Maximum deux tentatives sur un même problème :
+l'orchestrateur arbitre ensuite et conserve les blocages regroupés.
 1. **Hermès cadre.** Lire l'existant et préparer un brief court (`templates/brief-dev.md`) : fichiers
    autorisés, critères vérifiables, commande de test. Vérifier le worktree et le SHA de départ.
-2. **Claude développe.** Dans le workspace identifié, produire un commit et ses preuves. Utiliser
+2. **L’exécutant choisi développe.** Dans le workspace identifié, produire un commit et ses preuves. Utiliser
    `--no-wait`, le fournisseur/modèle et `--thinking` de la matrice, le label du mode et `auto` pour Claude.
    Ni push ni PR par l'agent.
-3. **Codex relit en lecture seule.** Même workspace, brief indépendant (`templates/brief-revue.md`),
+3. **La revue croisée relit en lecture seule.** Même workspace, brief indépendant (`templates/brief-revue.md`),
    diff du commit, critères et impacts directs seulement. Vérifier le SHA et l'arbre après la revue.
 4. **Hermès arbitre.** Ne retenir comme bloquant qu'un critère non respecté, une régression démontrée
    ou un risque concret significatif. Ne pas renvoyer automatiquement tous les constats.
-5. **Claude corrige.** `paseo send` à la session de développement, uniquement pour les bloquants retenus.
+5. **L’exécutant corrige.** `paseo send` à la session de développement, uniquement pour les bloquants retenus.
    Un seul cycle automatique, sans recherche systématique hors périmètre. Relever le nouveau SHA.
-6. **Codex revoit le correctif.** Réutiliser la session de revue, vérifier uniquement le diff du
+6. **La revue croisée revoit le correctif.** Réutiliser la session de revue, vérifier uniquement le diff du
    correctif et ses impacts directs. Si des bloquants restent, s'arrêter pour décision humaine.
 7. **Hermès vérifie et prépare la PR.** Contrôler SHA, arbre, périmètre et tests avec `paseo-verifier.sh`.
    Faire les opérations Git déterministes et préparer la PR en brouillon avec `templates/brief-pr.md`,
@@ -92,11 +99,12 @@ Disponible ne veut pas dire activé. `scripts/paseo-contexte.sh` donne le mode, 
 8. **Validation humaine.** Rendre le bilan et s'arrêter à la porte 2. Ne rien fusionner.
 
 ## Budget de suivi
-Développement : 8 minutes. Revue : 4 minutes par passage. Correction : 4 minutes. Mesurer chaque
-phase avec les outils existants. Utiliser `paseo wait` avec un délai borné confirmé par son aide locale,
-puis `paseo inspect` et `paseo logs` pour distinguer fin, permission et poursuite. Un délai de CLI n'est
-pas un arrêt de l'agent. Au dépassement, suspendre toute étape automatique et rendre un point d'étape
-avec l'état réel et le dernier SHA connu. Aucune prolongation sans validation humaine.
+Consulter `paseo-budget.py budget` selon le rôle et la complexité. Ces budgets déclenchent un point
+d'étape, pas un arrêt : continuer tant qu'un progrès est constaté. Le suivi des événements avec
+`paseo-budget.py surveiller` signale les erreurs et relances répétées. Enregistrer un événement
+`point-etape` avec `t` et `minutes_avant_point_etape` pour surveiller le temps ; un commit porte
+`sha` et un diff porte `cle`. Deux tentatives sur le même problème, puis arbitrage de l'orchestrateur.
+Utiliser `paseo wait` avec un délai borné, puis inspecter l'état ; un délai de CLI n'est pas un arrêt.
 
 ## Mission courte en lecture seule
 Inspection plus tests par un seul agent Codex, sans rien changer au dépôt : copie `git archive` dans `/tmp`,
@@ -144,3 +152,17 @@ mention "aucun benchmark séquentiel". Les approbations humaines sont comptées 
   prennent des arguments, jamais `eval` ni `bash -c`.
 - Un second cycle de correction sans l'accord de l'utilisateur. Afficher un secret.
 - Un terminal par agent. Une seconde table de modèles.
+
+Les appels sans crochet installé ne sont pas filtrés ; le pilote applique `paseo-controle-lancement.py` avant lancement, par procédure, pas par contrainte technique.
+
+Le pilote applique le plafond de deux tickets simultanés : le routeur ne le contrôle pas. Avant chaque
+`paseo send` vers une session reprise, le pilote appelle aussi `paseo-controle-lancement.py lancement`
+avec la complexité, puis vérifie le runtime. En urgence extrême explicitement autorisée, si aucun
+exécutant ordinaire n'est éligible, le routeur peut proposer Sonnet medium ; Sol ne serait atteignable que si des données rendaient Terra
+inéligible tout en laissant Sol éligible, ce que le routeur actuel ne distingue pas. Le pilote transmet
+le même drapeau au contrôle et choisit la revue croisée selon le fournisseur du codeur.
+Le pilote donne une consigne de lecture seule pour la revue. Le contrôle vérifie le nom du mode demandé et Git vérifie l’état final du dépôt ; cela ne prouve ni l’absence d’écritures temporaires ni celle d’actions hors du dépôt.
+
+Le hook natif `pre_tool_call` du profil Hermès peut appeler `paseo-hook-hermes.py` pour couvrir son terminal, invisible au crochet Claude Code. Les appels sans hook, dont un autre shell ou un script lançant Paseo, restent hors couverture ; le rôle reste invisible dans la commande.
+
+Le contrôle de lancement impose un fichier de revue préventive pour un développement complexe ou à risque, produit par le reviewer Hermès choisi via `profile_routes`, avec une revue sécurité supplémentaire si le risque est sensible.

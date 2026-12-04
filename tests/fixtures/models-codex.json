@@ -1,0 +1,120 @@
+[
+  {
+    "model": "GPT-6.2-Sol",
+    "id": "gpt-6.2-sol",
+    "description": "Fast, go-to model for coding and everyday work.",
+    "thinkingOptionIds": [
+      "low",
+      "medium",
+      "high",
+      "xhigh",
+      "max",
+      "ultra"
+    ],
+    "defaultThinkingOptionId": "low",
+    "thinkingOptions": "low, medium, high, xhigh, max, ultra"
+  },
+  {
+    "model": "GPT-6.2-Astra",
+    "id": "gpt-6.2-astra",
+    "description": "Our most capable model for complex coding and professional work.",
+    "thinkingOptionIds": [
+      "low",
+      "medium",
+      "high",
+      "xhigh",
+      "max",
+      "ultra"
+    ],
+    "defaultThinkingOptionId": "low",
+    "thinkingOptions": "low, medium, high, xhigh, max, ultra"
+  },
+  {
+    "model": "GPT-6.1 Terra",
+    "id": "gpt-6.1-terra",
+    "description": "Efficient model that excels at visual understanding and computer use.",
+    "thinkingOptionIds": [
+      "low",
+      "medium",
+      "high",
+      "xhigh",
+      "max",
+      "ultra"
+    ],
+    "defaultThinkingOptionId": "low",
+    "thinkingOptions": "low, medium, high, xhigh, max, ultra"
+  },
+  {
+    "model": "GPT-6.1-Sol",
+    "id": "gpt-6.1-sol",
+    "description": "Previous generation model for coding and everyday work.",
+    "thinkingOptionIds": [
+      "low",
+      "medium",
+      "high",
+      "xhigh",
+      "max",
+      "ultra"
+    ],
+    "defaultThinkingOptionId": "low",
+    "thinkingOptions": "low, medium, high, xhigh, max, ultra"
+  },
+  {
+    "model": "GPT-6-Astra",
+    "id": "gpt-6-astra",
+    "description": "Previous generation model for complex coding and professional work.",
+    "thinkingOptionIds": [
+      "low",
+      "medium",
+      "high",
+      "xhigh",
+      "max",
+      "ultra"
+    ],
+    "defaultThinkingOptionId": "low",
+    "thinkingOptions": "low, medium, high, xhigh, max, ultra"
+  },
+  {
+    "model": "GPT-6-Sol",
+    "id": "gpt-6-sol",
+    "description": "Legacy model for coding and everyday work.",
+    "thinkingOptionIds": [
+      "low",
+      "medium",
+      "high",
+      "xhigh",
+      "max",
+      "ultra"
+    ],
+    "defaultThinkingOptionId": "medium",
+    "thinkingOptions": "low, medium, high, xhigh, max, ultra"
+  },
+  {
+    "model": "GPT-6-Luna",
+    "id": "gpt-6-luna",
+    "description": "Fast and affordable model for easier tasks.",
+    "thinkingOptionIds": [
+      "low",
+      "medium",
+      "high",
+      "xhigh",
+      "max"
+    ],
+    "defaultThinkingOptionId": "medium",
+    "thinkingOptions": "low, medium, high, xhigh, max"
+  },
+  {
+    "model": "GPT-5.6-Luna",
+    "id": "gpt-5.6-luna",
+    "description": "Legacy fast model for simpler tasks.",
+    "thinkingOptionIds": [
+      "low",
+      "medium",
+      "high",
+      "xhigh",
+      "max"
+    ],
+    "defaultThinkingOptionId": "medium",
+    "thinkingOptions": "low, medium, high, xhigh, max"
+  }
+]
