@@ -76,7 +76,7 @@ def main():
     parser = argparse.ArgumentParser()
     sub = parser.add_subparsers(dest='commande', required=True)
     e = sub.add_parser('etat'); e.add_argument('fichier', nargs='?'); e.add_argument('--usage', action='append')
-    c = sub.add_parser('choisir'); c.add_argument('--role', required=True, choices=['dev','correction','revue','re-revue']); c.add_argument('--priorite', choices=['normale','prioritaire'], default='normale'); c.add_argument('--complexite', choices=['faible','normale','haute'], default='normale'); c.add_argument('--codeur', choices=FOURNISSEURS); c.add_argument('--en-cours', default='claude=0,codex=0'); c.add_argument('--urgence-extreme-autorisee', action='store_true'); c.add_argument('--usage', action='append', required=True); c.add_argument('--maintenant')
+    c = sub.add_parser('choisir'); c.add_argument('--role', required=True, choices=['dev','correction','revue','re-revue']); c.add_argument('--priorite', choices=['normale','prioritaire'], default='normale'); c.add_argument('--complexite', choices=['faible','normale','haute'], default='normale'); c.add_argument('--risque', choices=('eleve','sensible')); c.add_argument('--codeur', choices=FOURNISSEURS); c.add_argument('--en-cours', default='claude=0,codex=0'); c.add_argument('--urgence-extreme-autorisee', action='store_true'); c.add_argument('--usage', action='append', required=True); c.add_argument('--maintenant')
     e.add_argument('--maintenant')
     a = parser.parse_args()
     try:
@@ -119,7 +119,7 @@ def main():
             effort = ('low' if a.complexite == 'faible' else 'medium') if p == 'claude' else ('high' if a.complexite == 'haute' else 'medium')
             if urgence: effort = 'medium'
             independance = None
-        print(json.dumps({'fournisseur':p,'modele':model,'effort':effort,'mode_conseille':'auto' if p == 'claude' else 'auto-review','raison':'urgence extrême : aucun exécutant ordinaire éligible' if urgence else 'quota éligible et rôle compatible','independance_fournisseur':independance,'etat':state}, ensure_ascii=False)); return 0
+        print(json.dumps({'fournisseur':p,'modele':model,'effort':effort,'mode_conseille':'auto' if p == 'claude' else 'auto-review','raison':'urgence extrême : aucun exécutant ordinaire éligible' if urgence else 'quota éligible et rôle compatible','independance_fournisseur':independance,'revue_preventive_requise':a.complexite == 'haute' or a.risque in ('eleve','sensible'),'etat':state}, ensure_ascii=False)); return 0
     except (OSError, ValueError, TypeError, json.JSONDecodeError) as exc:
         print(str(exc), file=sys.stderr); return 1
 

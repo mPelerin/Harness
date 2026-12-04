@@ -2,6 +2,7 @@
 """Contrôle strict avant lancement et contrôle de l'agent observé."""
 import argparse
 import json
+import re
 import sys
 
 MODELES = {'claude': {'claude-haiku-5-5', 'claude-sonnet-5-5'}, 'codex': {'gpt-6.1-terra', 'gpt-6.2-sol'}}
@@ -14,7 +15,7 @@ def main():
     p = argparse.ArgumentParser(); s = p.add_subparsers(dest='cmd', required=True)
     l = s.add_parser('lancement')
     for opt in ('role', 'provider', 'model', 'thinking', 'mode'): l.add_argument('--'+opt, required=True)
-    l.add_argument('--complexite', choices=('faible','normale','haute'), default='normale'); l.add_argument('--catalogue'); l.add_argument('--urgence-extreme-autorisee', action='store_true')
+    l.add_argument('--complexite', choices=('faible','normale','haute'), default='normale'); l.add_argument('--risque', choices=('eleve','sensible')); l.add_argument('--revue-preventive'); l.add_argument('--catalogue'); l.add_argument('--urgence-extreme-autorisee', action='store_true')
     r = s.add_parser('runtime')
     for opt in ('attendu-provider', 'attendu-model', 'attendu-thinking', 'agent'): r.add_argument('--'+opt, required=True)
     a = p.parse_args()
@@ -31,6 +32,12 @@ def main():
         if 'bypass' in mode or 'full-access' in mode: return refuse('mode interdit')
         if a.provider not in MODELES or a.model not in MODELES[a.provider]: return refuse('modèle ou fournisseur interdit')
         if a.role not in ('dev','correction','revue','re-revue'): return refuse('rôle invalide')
+        if a.role == 'dev' and (a.complexite == 'haute' or a.risque in ('eleve','sensible')):
+            if not a.revue_preventive: return refuse('revue préventive requise')
+            try:
+                with open(a.revue_preventive, encoding='utf-8') as f: verdict = f.read()
+            except OSError: return refuse('revue préventive illisible')
+            if not re.search(r'^\s*verdict\s*:\s*(?:approuvé|approuve|approuvée)(?:\s+avec\s+réserves)?\s*$', verdict, re.I | re.M): return refuse('verdict de revue préventive absent')
         if a.role in ('dev','correction'):
             if a.model == 'claude-haiku-5-5' and a.complexite == 'haute': return refuse('Haiku interdit en complexité haute')
             if a.model in ('claude-sonnet-5-5','gpt-6.2-sol') and not a.urgence_extreme_autorisee: return refuse('urgence extrême non autorisée')

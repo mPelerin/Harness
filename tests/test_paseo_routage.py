@@ -223,4 +223,19 @@ class RegressionB1(Aides, unittest.TestCase):
         self.assertEqual(self.choix(usage(10,20),'--complexite','haute','--urgence-extreme-autorisee')[1]['modele'],'gpt-6.1-terra')
         self.assertEqual(self.choix(usage(None,90),'--complexite','haute','--urgence-extreme-autorisee')[0].returncode,3)
 
+class RevuePreventive(Aides, unittest.TestCase):
+    def test_preuve(self):
+        opts=['--complexite','haute']
+        self.assertEqual(self.lancement('codex','gpt-6.1-terra',thinking='high',extra=opts).returncode,1)
+        f=Path(self.tmp.name)/'revue';f.write_text('analyse')
+        self.assertEqual(self.lancement('codex','gpt-6.1-terra',thinking='high',extra=opts+['--revue-preventive',str(f)]).returncode,1)
+        f.write_text('verdict: approuvée avec réserves\n')
+        self.assertEqual(self.lancement('codex','gpt-6.1-terra',thinking='high',extra=opts+['--revue-preventive',str(f)]).returncode,0)
+        self.assertEqual(self.lancement('codex','gpt-6.1-terra').returncode,0)
+        self.assertEqual(self.lancement('codex','gpt-6.1-terra',extra=['--risque','sensible']).returncode,1)
+    def test_routeur(self):
+        self.assertFalse(self.choix(usage(10,20))[1]['revue_preventive_requise'])
+        self.assertTrue(self.choix(usage(10,20),'--complexite','haute')[1]['revue_preventive_requise'])
+        self.assertTrue(self.choix(usage(10,20),'--risque','eleve')[1]['revue_preventive_requise'])
+
 if __name__ == '__main__': unittest.main()

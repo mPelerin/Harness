@@ -164,3 +164,5 @@ le même drapeau au contrôle et choisit la revue croisée selon le fournisseur 
 Le pilote donne une consigne de lecture seule pour la revue. Le contrôle vérifie le nom du mode demandé et Git vérifie l’état final du dépôt ; cela ne prouve ni l’absence d’écritures temporaires ni celle d’actions hors du dépôt.
 
 Le hook natif `pre_tool_call` du profil Hermès peut appeler `paseo-hook-hermes.py` pour couvrir son terminal, invisible au crochet Claude Code. Les appels sans hook, dont un autre shell ou un script lançant Paseo, restent hors couverture ; le rôle reste invisible dans la commande.
+
+Le contrôle de lancement impose un fichier de revue préventive pour un développement complexe ou à risque, produit par le reviewer Hermès choisi via `profile_routes`, avec une revue sécurité supplémentaire si le risque est sensible.
