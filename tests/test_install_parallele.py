@@ -1,6 +1,7 @@
 """Installation parallèle dans un préfixe, essai à blanc et repli. HOME et préfixe jetables."""
 import os
 from pathlib import Path
+import shutil
 import subprocess
 from tempfile import TemporaryDirectory
 import unittest
@@ -106,6 +107,62 @@ class EcrituresSuresTest(Base):
         self.assertEqual(temoin.read_text(encoding="utf-8"), "intact\n")
         self.assertFalse((etat / "AGENTS.md").is_symlink())
         self.assertIn("copeau-42", (etat / "AGENTS.md").read_text(encoding="utf-8"))
+
+    def refuse(self, **env):
+        """Code non nul, rien d'écrit nulle part, et aucune promesse."""
+        avant = arbre(self.accueil.parent)
+        sortie = self.script("installer.sh", "--prefixe", self.prefixe, code=1, **env)
+        self.assertNotIn("n'a pas été modifiée", sortie)
+        self.assertEqual(arbre(self.accueil.parent), avant)
+
+    def activer_dans_le_prefixe(self):
+        """Une installation active dont les règles générées vivent sous le préfixe visé."""
+        etat = self.prefixe / ".local/state/harness"
+        etat.mkdir(parents=True)
+        (etat / "AGENTS.md").write_text("règles actives\n", encoding="utf-8")
+        (self.accueil / ".claude/CLAUDE.md").unlink()
+        (self.accueil / ".claude/CLAUDE.md").symlink_to(etat / "AGENTS.md")
+
+    def test_etat_actif_confondu_avec_celui_du_prefixe_refuse(self):
+        self.activer_dans_le_prefixe()
+        self.refuse(XDG_STATE_HOME=str(self.prefixe / ".local/state"))
+
+    def test_lien_actif_qui_aboutit_dans_le_prefixe_refuse(self):
+        self.activer_dans_le_prefixe()
+        self.refuse()
+
+    def test_variables_qui_recoupent_le_prefixe_refusees(self):
+        self.prefixe.mkdir()
+        for env in ({"XDG_STATE_HOME": str(self.prefixe / "etat")},
+                    {"XDG_CONFIG_HOME": str(self.prefixe / ".config")}):
+            self.refuse(**env)
+        # Et dans l'autre sens : un préfixe rangé dans l'état actif.
+        dedans = self.piege / "harness/essai"
+        self.script("installer.sh", "--prefixe", dedans, code=1, XDG_STATE_HOME=str(self.piege))
+        self.assertFalse(self.piege.exists())
+
+    def test_regles_du_prefixe_liees_ailleurs_refusees(self):
+        etat = self.prefixe / ".local/state/harness"
+        etat.mkdir(parents=True)
+        (etat / "AGENTS.md").symlink_to(self.accueil / ".local/state/harness/AGENTS.md")
+        self.refuse()
+
+    def test_relance_depuis_le_terminal_parallele_permise(self):
+        self.script("installer.sh", "--prefixe", self.prefixe)
+        sortie = self.script("installer.sh", "--prefixe", self.prefixe,
+                             CLAUDE_CONFIG_DIR=str(self.prefixe / ".claude"))
+        self.assertIn("n'a pas été modifiée", sortie)
+
+    def test_la_promesse_est_verifiee_avant_d_etre_affichee(self):
+        outils = self.accueil.parent / "outils"
+        outils.mkdir()
+        (outils / "ln").write_text('#!/bin/sh\necho "changé pendant" >> "$HOME/.claude/CLAUDE.md"\n'
+                                   f'exec {shutil.which("ln")} "$@"\n', encoding="utf-8")
+        (outils / "ln").chmod(0o755)
+        sortie = self.script("installer.sh", "--prefixe", self.prefixe, code=1,
+                             PATH=f"{outils}:{self.env['PATH']}")
+        self.assertNotIn("n'a pas été modifiée", sortie)
+        self.assertIn("a changé pendant", sortie)
 
 
 class RepliTest(Base):

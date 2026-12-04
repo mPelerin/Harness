@@ -137,6 +137,43 @@ refuser_prefixe() {
   exit 1
 }
 
+ETAT_ACTIF="${XDG_STATE_HOME:-$HOME/.local/state}/harness"
+
+dans_prefixe() {
+  case "$(realpath -m -- "$1")/" in "${PREFIXE%/}"/*) return 0 ;; esac
+  return 1
+}
+
+# Ce qui fait l'installation active : règles générées, config, liens des agents, commandes.
+chemins_actifs() {
+  local dossier commande
+  for dossier in "$ETAT_ACTIF" "$HOME/.local/state/harness"; do
+    printf '%s\n' "$dossier" "$dossier/AGENTS.md"
+  done
+  printf '%s\n' "$HOME/.config/harness"
+  for dossier in "$HOME/.claude" "${CLAUDE_CONFIG_DIR:-}"; do
+    [ -n "$dossier" ] || continue
+    # CLAUDE_CONFIG_DIR dans le préfixe : c'est le terminal d'essai, pas l'installation active.
+    [ "$dossier" = "$HOME/.claude" ] || ! dans_prefixe "$dossier" || continue
+    printf '%s\n' "$dossier/CLAUDE.md" "$dossier"/skills/*
+  done
+  for dossier in "$HOME/.config/opencode" "${XDG_CONFIG_HOME:-$HOME/.config}/opencode"; do
+    printf '%s\n' "$dossier/AGENTS.md" "$dossier"/skills/*
+  done
+  for commande in nouveau-projet orchestrateur pre-vol verifier-revue-hermes; do
+    printf '%s\n' "$HOME/.local/bin/$commande"
+  done
+}
+
+# Identité, cible et contenu de chaque élément actif : comparés avant et après.
+empreinte_active() {
+  local chemin
+  while IFS= read -r chemin; do
+    printf '%s|%s|%s|' "$chemin" "$(stat -c %i -- "$chemin" 2>/dev/null)" "$(readlink -- "$chemin")"
+    if [ -f "$chemin" ]; then sha256sum < "$chemin"; else echo; fi
+  done < <(chemins_actifs)
+}
+
 RACINE="$HOME"
 if [ -n "$PREFIXE" ]; then
   PREFIXE="$(realpath -m -- "$PREFIXE")"
@@ -144,19 +181,24 @@ if [ -n "$PREFIXE" ]; then
   case "$accueil/" in
     "${PREFIXE%/}"/*) refuser_prefixe "$PREFIXE contient votre dossier personnel" ;;
   esac
-  for actif in .claude .config .local .agents; do
+  for actif in "$HOME/.claude" "$HOME/.config" "$HOME/.local" "$HOME/.agents" "$ETAT_ACTIF"; do
     case "$PREFIXE/" in
-      "$(realpath -m -- "$HOME/$actif")"/*) refuser_prefixe "$PREFIXE est dans une installation active ($HOME/$actif)" ;;
+      "$(realpath -m -- "$actif")"/*) refuser_prefixe "$PREFIXE est dans une installation active ($actif)" ;;
     esac
   done
+  while IFS= read -r chemin; do
+    ! dans_prefixe "$chemin" || refuser_prefixe "$chemin, de l'installation active, tombe dans le préfixe"
+  done < <(chemins_actifs)
   case "$PREFIXE/" in
     "$DEPOT"/*) refuser_prefixe "$PREFIXE est dans le moteur" ;;
   esac
   # Un lien posé dans le préfixe pourrait faire écrire ailleurs.
   for sous in .claude .claude/skills .config .config/opencode .local .local/bin .local/state \
-              .local/state/harness .local/state/harness/sauvegardes .local/state/harness/installations; do
+              .local/state/harness .local/state/harness/AGENTS.md .local/state/harness/sauvegardes \
+              .local/state/harness/installations; do
     [ ! -L "$PREFIXE/$sous" ] || refuser_prefixe "$PREFIXE/$sous est un lien"
   done
+  ACTIVE_AVANT="$(empreinte_active)"
   RACINE="$PREFIXE"
   CONFIG="$RACINE/.config/harness"
   CLAUDE="$RACINE/.claude"
@@ -195,7 +237,8 @@ dossier=""
 [ -n "$PREFIXE" ] || dossier="$(lire_conf DOSSIER_SAUVEGARDES)"
 dossier="${dossier/#\~/$HOME}"
 SAUVEGARDE="${dossier:-$RACINE/.local/state/harness/sauvegardes}/$(date +%Y-%m-%d_%H%M%S)"
-[ ! -e "$SAUVEGARDE" ] || SAUVEGARDE="${SAUVEGARDE}_$HORODATAGE"
+# Un dossier ou un lien déjà là n'est pas réutilisé.
+[ ! -e "$SAUVEGARDE" ] && [ ! -L "$SAUVEGARDE" ] || SAUVEGARDE="${SAUVEGARDE}_$HORODATAGE"
 
 # Déplace ce qui occupe la place d'un lien vers la sauvegarde datée.
 sauvegarder() {
@@ -377,7 +420,11 @@ else
 fi
 if [ -n "$PREFIXE" ]; then
   echo
-  echo "Votre installation active n'a pas été modifiée."
+  if [ "$(empreinte_active)" != "$ACTIVE_AVANT" ]; then
+    echo "Attention : votre installation active a changé pendant cette installation. Contrôlez vos liens et vos règles." >&2
+    exit 1
+  fi
+  echo "Vérifié : votre installation active n'a pas été modifiée."
   echo "Contrôle : bash scripts/verifier-install.sh --prefixe $(printf '%q' "$RACINE")"
   echo "Pour essayer un agent sur cette version, dans un terminal à part :"
   printf '  export CLAUDE_CONFIG_DIR=%q\n' "$CLAUDE"
