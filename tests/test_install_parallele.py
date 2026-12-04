@@ -206,6 +206,26 @@ class RepliTest(Base):
         self.script("repli.sh", "--prefixe", self.prefixe, code=1)
         self.assertEqual(arbre(self.accueil.parent), avant)
 
+    def test_dossier_du_prefixe_deplace_ou_remplace_par_un_lien_rien_n_est_retire(self):
+        dossiers = (".claude", ".claude/skills", ".config/opencode", ".local", ".local/bin", ".local/state/harness",
+                    ".local/state/harness/installations", ".local/state/harness/sauvegardes")
+        for numero, sous in enumerate(dossiers):
+            for remplace in (True, False):
+                with self.subTest(dossier=sous, remplace_par_un_lien=remplace):
+                    cas = self.accueil.parent / f"cas-{numero}-{int(remplace)}"
+                    prefixe, temoin = cas / "prefixe", cas / "dehors/temoin"
+                    (prefixe / ".claude").mkdir(parents=True)
+                    (prefixe / ".claude/CLAUDE.md").write_text("déjà là\n", encoding="utf-8")  # mis de côté
+                    temoin.parent.mkdir()
+                    self.script("installer.sh", "--prefixe", prefixe)
+                    (prefixe / sous).rename(temoin)
+                    if remplace:
+                        (prefixe / sous).symlink_to(temoin)
+                    avant = arbre(cas)
+                    for options in (["--essai"], []):
+                        self.script("repli.sh", *options, "--prefixe", prefixe, code=1)
+                        self.assertEqual(arbre(cas), avant)
+
     def test_repli_n_ecrase_pas_ce_qui_a_change_depuis(self):
         self.script("installer.sh")
         lien = self.accueil / ".claude/CLAUDE.md"

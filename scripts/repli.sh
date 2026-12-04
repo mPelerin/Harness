@@ -48,6 +48,33 @@ else
   ETAT="${XDG_STATE_HOME:-$HOME/.local/state}/harness"
 fi
 
+arreter() {
+  echo "  [bloqué] $*" >&2
+  echo "Repli impossible sans risque : rien n'a été modifié." >&2
+  exit 1
+}
+
+# En préfixe, le dossier qui porte un élément doit être là, à sa vraie place : ni déplacé,
+# ni remplacé par un lien. Sinon, retirer "cet élément" toucherait autre chose.
+# Dans votre dossier personnel, un dossier relié ailleurs est un réglage permis.
+a_sa_place() {
+  local parent
+  [ -n "$PREFIXE" ] || return 0
+  parent="$(dirname -- "$1")"
+  case "$parent/" in "$PREFIXE"/*) ;; *) return 1 ;; esac
+  [ -d "$parent" ] && [ "$(realpath -e -- "$parent")" = "$parent" ]
+}
+
+if [ -n "$PREFIXE" ]; then
+  # Un journal atteint par un lien, ou disparu d'un préfixe installé, ne vaut pas "rien à annuler".
+  for sous in .local .local/state .local/state/harness .local/state/harness/installations; do
+    [ ! -L "$PREFIXE/$sous" ] || arreter "$PREFIXE/$sous est devenu un lien"
+  done
+  if [ -L "$PREFIXE/.claude/CLAUDE.md" ] && [ ! -d "$ETAT/installations" ]; then
+    arreter "le dossier des journaux a disparu : $ETAT/installations"
+  fi
+fi
+
 shopt -s nullglob
 journaux=("$ETAT"/installations/*.journal)
 if [ "${#journaux[@]}" -eq 0 ]; then
@@ -86,11 +113,15 @@ obstacle() { echo "  [bloqué] $*" >&2; obstacles=$((obstacles + 1)); }
 
 for ligne in "${lignes[@]}"; do
   IFS=$'\t' read -r op a b empreinte <<< "$ligne"
-  if [ -n "$PREFIXE" ]; then
-    case "$a" in
-      "$PREFIXE"/*) ;;
-      *) obstacle "$a est hors du préfixe"; continue ;;
-    esac
+  elements=("$a")
+  if [ "$op" = sauvegarde ] || { [ "$op" = genere ] && [ "$b" != "-" ]; }; then elements+=("$b"); fi
+  deplace=""
+  for element in "${elements[@]}"; do
+    a_sa_place "$element" || deplace="$element"
+  done
+  if [ -n "$deplace" ]; then
+    obstacle "$deplace : son dossier a été déplacé, remplacé par un lien, ou sort du préfixe"
+    continue
   fi
   case "$op" in
     lien)
