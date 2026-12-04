@@ -1,0 +1,10 @@
+# Un profil parmi d'autres. Choisi au cadrage, ou par nouveau-projet --profil nextjs.
+titre = "TypeScript et Next.js"
+installation = "npm ci"
+lancement = "npm run dev"
+verification = "npm run verifier"
+# Serveurs MCP du gabarit à retirer pour ce profil.
+mcp_exclus = []
+regles_agents = """
+- **Next.js DevTools** : pour une erreur dans un projet Next.js, lancer le serveur de dev, puis lire erreurs, routes et logs avec `nextjs_index` et `nextjs_call`. Citer l'erreur lue dans le « Journal de l'agent » de la note du ticket. Si l'outil propose d'installer un programme (`agent-browser`), refuser et le signaler : le navigateur passe par Playwright.
+"""

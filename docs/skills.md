@@ -60,6 +60,9 @@ Les skills ne sont pas copiés : `installer.sh` pose un lien par skill vers le c
    que la liste des skills d'Hermès montre chaque skill une seule fois. L'ancien clone reste intact pour
    revenir en arrière.
 
+Pour essayer une nouvelle version sans toucher à l'active, ou annuler une installation : [niveaux.md](niveaux.md),
+rubrique "Installer à côté, puis revenir en arrière".
+
 ## Sources
 
 - OpenCode, skills : https://opencode.ai/docs/skills

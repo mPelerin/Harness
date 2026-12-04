@@ -25,6 +25,16 @@ Cadrage ➡️ PORTE 1 ➡️ tickets ➡️ [ par ticket : code ➡️ PORTE 2 
 - La porte 3 revient à chaque mise en ligne : la fusion de `preprod` vers main. Elle peut emporter plusieurs tickets.
 - Un ticket ne se ferme jamais tout seul : aucun `Closes #`, nulle part.
 
+## Niveaux et modules de risque
+
+Les trois portes sont les mêmes à tous les niveaux, incubation comprise.
+
+- Le **niveau** (`light`, `standard`, `advanced`) règle la revue, les documents à remplir et le pré-vol.
+- Un **module de risque** ajoute des rappels à une porte ou à un contrôle qui existe déjà.
+- À chaque porte, l'agent affiche la liste du projet avec `scripts/niveaux.py resoudre`, puis donne pour chaque contrôle de cette porte une preuve ou "non vérifié".
+- Un projet sans métadonnées est en `standard`, sans module.
+- Aucune métadonnée ne vaut un "go".
+
 ---
 
 ## Porte 1 : décider, avant le code

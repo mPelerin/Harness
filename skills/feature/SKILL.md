@@ -45,7 +45,9 @@ son worktree `ARBRE`. La note du ticket se lit et s'écrit **dans `ARBRE`** :
    ticket qui a déjà sa demande de fusion attend à la porte 2. Une carte Hermès de reprise
    qui cite cette demande et une correction reprend l'arbre existant. Écarter, sans bloquer
    le reste, un ticket fermé, flou ou multiple : "à passer par tickets".
-   Preuve : le lot, dans l'ordre, chaque ticket en une phrase.
+   Lire le niveau (R7 du skill projet). Pré-vol strict "avant tout lot" : lancer
+   `pre-vol --strict <numéros>`, un blocage arrête le ticket concerné.
+   Preuve : le lot, dans l'ordre, chaque ticket en une phrase, et le niveau.
 
 2. **Lire le code, sans rien modifier.** Un sous-agent en lecture seule si possible.
    Preuve : par ticket, `chemin:ligne` classés "existe déjà" et "manque".

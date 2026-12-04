@@ -134,6 +134,7 @@ une ligne datée dans le "Journal de l'agent" de la note. Verifier, push, porte 
 2. **Préparer la porte 3** avec les cases "Porte 3" de `_Méthode/Portes.md` : la base
    change-t-elle et quoi appliquer avant ; la commande de retour arrière ; le déploiement
    Coolify est-il activé. Lire `08 Mise en ligne/<Nom> - Déploiement`.
+   Ajouter les contrôles `[porte-3]` du niveau (R7 du skill projet), chacun avec sa preuve.
 
 3. **Ouvrir la demande de fusion.** `gh pr create --base main --head preprod --title
    "Mise en ligne : <résumé>" --body-file "$F"`, corps `Tickets : #2, #3`. Puis
