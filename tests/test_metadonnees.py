@@ -341,20 +341,24 @@ class ConflitsEtRepriseTest(NoteJetable):
             self.en_conflit(self.init)
         self.assertEqual(self.note.read_bytes(), b"venu de la synchro\n")
 
-    def interrompre(self, action, fonction):
-        """Coupe le processus sur le remplacement de la note, temporaire laissé sur place."""
-        vraie, vrai_unlink = getattr(os, fonction), os.unlink
+    def interrompre(self, action, fonction, apres=False):
+        """Coupe le processus sur la mise en place de la note (avant, ou juste après) : plus aucun ménage."""
+        vraie, coupe = getattr(os, fonction), []
 
         def couper(source, cible, **options):
             if cible != "Alpha.md":
                 return vraie(source, cible, **options)
+            if apres:
+                vraie(source, cible, **options)
+            coupe.append(True)
             raise KeyboardInterrupt
 
-        def garder(chemin, **options):
-            if "harness-tmp" not in chemin:
-                vrai_unlink(chemin, **options)
+        def jusqu_a_la_coupure(menage):
+            return lambda *arguments, **options: None if coupe else menage(*arguments, **options)
 
-        with patch.object(m.os, fonction, couper), patch.object(m.os, "unlink", garder):
+        with patch.object(m.os, fonction, couper), \
+                patch.object(m.os, "unlink", jusqu_a_la_coupure(os.unlink)), \
+                patch.object(m.os, "rmdir", jusqu_a_la_coupure(os.rmdir)):
             with self.assertRaises(KeyboardInterrupt):
                 action()
 
@@ -362,7 +366,7 @@ class ConflitsEtRepriseTest(NoteJetable):
         self.interrompre(self.init, "replace")
         self.assertIsNone(self.pin())
         self.assertEqual(self.note.read_text(encoding="utf-8"), self.CORPS)
-        self.assertEqual(len(self.fichiers()), 2)
+        self.assertEqual(len([n for n in self.fichiers() if n.startswith(".Alpha.md.harness-tmp-")]), 1)
         self.assertTrue(self.init()["ecrit"])
         self.assertIsNotNone(self.pin())
         self.assertEqual(self.fichiers(), ["Alpha.md"])
@@ -370,8 +374,8 @@ class ConflitsEtRepriseTest(NoteJetable):
 
     def test_reprise_apres_creation_interrompue_entre_lien_et_menage(self):
         self.note.unlink()
-        self.init()
-        os.link(self.note, self.note.parent / f".Alpha.md.harness-tmp-{'0' * 32}")
+        self.interrompre(self.init, "link", apres=True)
+        self.assertEqual(os.stat(self.note).st_nlink, 2)
         self.assertFalse(self.init()["ecrit"])
         self.assertEqual(self.fichiers(), ["Alpha.md"])
 
@@ -710,6 +714,56 @@ class EnteteIndirectTest(NoteJetable):
         self.assertGreater(len(notes), 20)
         for note in notes:
             self.assertEqual(m.lire_entete(note.read_text(encoding="utf-8")), {}, str(note))
+
+
+class RepriseProuveeTest(NoteJetable):
+    """Seul un temporaire dont le journal prouve la création est retiré."""
+
+    RESSEMBLANT = ".Alpha.md.harness-tmp-" + "0" * 32
+
+    def temporaires(self):
+        return sorted(n for n in os.listdir(self.note.parent) if n.startswith(".Alpha.md.harness-tmp-"))
+
+    def coupure(self):
+        """Une initialisation coupée au moment de remplacer la note ; rend le temporaire laissé."""
+        ConflitsEtRepriseTest.interrompre(self, self.init, "replace")
+        [temporaire] = self.temporaires()
+        return self.note.parent / temporaire
+
+    def conserve_et_signale(self, fichier, contenu):
+        resultat = self.init()
+        self.assertEqual(fichier.read_bytes(), contenu)
+        self.assertEqual(resultat["residus"], [fichier.name])
+        self.assertEqual(m.lire(self.autorite, "Alpha")["residus"], [fichier.name])
+
+    def test_fichier_ressemblant_sans_journal_conserve_et_signale(self):
+        fichier = self.note.parent / self.RESSEMBLANT
+        fichier.write_bytes(b"fichier du relecteur\n")
+        self.conserve_et_signale(fichier, b"fichier du relecteur\n")
+
+    def test_temporaire_journalise_retire_a_la_relance(self):
+        self.coupure()
+        self.assertNotIn("residus", self.init())
+        self.assertEqual(self.fichiers(), ["Alpha.md"])
+        self.assertNotIn(".harness-tmp", os.listdir(self.autorite))
+
+    def test_temporaire_retravaille_apres_la_coupure_conserve(self):
+        temporaire = self.coupure()
+        temporaire.write_bytes(b"retravaille\n")
+        self.conserve_et_signale(temporaire, b"retravaille\n")
+
+    def test_autre_fichier_pose_sous_le_nom_journalise_conserve(self):
+        temporaire = self.coupure()
+        contenu = temporaire.read_bytes()
+        copie = self.note.parent / "copie"
+        copie.write_bytes(contenu)
+        copie.replace(temporaire)
+        self.conserve_et_signale(temporaire, contenu)
+
+    def test_journal_remplace_par_un_lien_refuse(self):
+        (self.note.parent / ".harness-tmp").symlink_to(self.dehors, target_is_directory=True)
+        self.refuse_sans_rien_changer(self.init)
+        self.assertEqual(os.listdir(self.dehors), ["secret.md"])
 
 
 class LigneDeCommandeTest(NoteJetable):

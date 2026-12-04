@@ -90,7 +90,11 @@ Chaque écriture verrouille le fichier `.harness.verrou` de la racine. Deux écr
 
 La note est écrite dans un fichier temporaire puis remplacée d'un seul coup. Juste avant ce remplacement, le module relit la note et compare son contenu, son numéro de fichier (inode) et son type. Si elle a changé ou est devenue un lien symbolique, rien n'est écrit. Un fichier voisin comme `Mon-appli.conflict...`, `Mon-appli.sync-conflict-...` ou `Mon-appli (Conflicted copy ...)` bloque toute écriture. Comparez les deux versions, gardez la bonne, supprimez l'autre, puis relancez.
 
-Après une coupure, relancez la même commande. Le temporaire abandonné est retiré et le résultat est identique. Si la relance annonce un conflit à cause de `--empreinte`, l'écriture avait peut-être abouti. Vérifiez avec `lire`.
+Avant de créer un fichier temporaire, le module note son intention dans le dossier `.harness-tmp/`, puis le numéro de fichier obtenu. Excluez aussi ce dossier de Git.
+
+Après une coupure, relancez la même commande. Un temporaire abandonné n'est retiré que si ce journal prouve que le module l'a créé (même numéro de fichier et contenu annoncé, ou fichier vide). Tout autre fichier au nom ressemblant est gardé et cité dans la réponse sous `residus`. Ouvrez-le, puis supprimez-le vous-même s'il est inutile. Un temporaire à moitié écrit entre dans ce cas.
+
+Si la relance annonce un conflit à cause de `--empreinte`, l'écriture avait peut-être abouti. Vérifiez avec `lire`.
 
 ## Limites connues
 

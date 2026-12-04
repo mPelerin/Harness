@@ -9,6 +9,7 @@ from pathlib import Path
 FICHIER_AUTORITE = "autorisations.json"
 SECRET = "secret-fils"
 VERROU = ".harness.verrou"
+ATELIER = ".harness-tmp"
 IDENTITE_ALTEREE = ("harness_id supprimé ou modifié dans une note déjà initialisée. Rien n'est restauré "
                     "automatiquement : retrouvez la bonne version de la note dans l'historique LiveSync.")
 IDENTITE_INCONNUE = ("harness_id présent dans la note mais non confirmé par cette autorité : jamais adopté ni "
@@ -318,7 +319,7 @@ def garde(autorite, projet, relatif, ecriture=False):
             raise Refus(f"chemin inaccessible : {cible} ({erreur.strerror})") from erreur
         with _verrou_racine(fd) if ecriture else contextlib.nullcontext():
             if ecriture:
-                _nettoyer(fd, noms[-1])
+                _reprendre(fd)
             _controler_fichier(fd, noms[-1])
             yield fd, noms[-1]
     finally:
@@ -362,12 +363,69 @@ def _controler_fichier(fd, nom):
 
 # ---------- écriture atomique, conflits, reprise ----------
 
-def _nettoyer(fd, nom):
-    """Retire les temporaires laissés par une écriture interrompue. À appeler sous verrou."""
-    motif = re.escape(TEMPORAIRE.format(nom)) + "[0-9a-f]{32}"
-    for entree in os.listdir(fd):
-        if re.fullmatch(motif, entree):
-            os.unlink(entree, dir_fd=fd)
+def _ouvrir_atelier(fd):
+    try:
+        return os.open(ATELIER, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=fd)
+    except FileNotFoundError:
+        raise
+    except OSError as erreur:
+        raise Refus(f"dossier du journal inutilisable : {ATELIER} ({erreur.strerror})") from erreur
+
+
+def _noter(atelier, jeton, **trace):
+    ouvert = os.open(jeton, os.O_WRONLY | os.O_CREAT | os.O_APPEND | os.O_NOFOLLOW, 0o666, dir_fd=atelier)
+    with open(ouvert, "wb") as flux:
+        flux.write(json.dumps(trace).encode("utf-8") + b"\n")
+        flux.flush()
+        os.fsync(flux.fileno())
+
+
+def _reprendre(fd):
+    """Après interruption, retire les seuls temporaires que le journal prouve avoir créés. Sous verrou."""
+    try:
+        atelier = _ouvrir_atelier(fd)
+    except FileNotFoundError:
+        return
+    try:
+        for jeton in os.listdir(atelier):
+            if re.fullmatch("[0-9a-f]{32}", jeton) and _solder(fd, atelier, jeton):
+                os.unlink(jeton, dir_fd=atelier)
+    finally:
+        os.close(atelier)
+    with contextlib.suppress(OSError):  # reste en place tant qu'une trace n'est pas soldée
+        os.rmdir(ATELIER, dir_fd=fd)
+
+
+def _solder(fd, atelier, jeton):
+    """Vrai si cette trace n'a plus d'objet. Le temporaire n'est retiré que sur preuve."""
+    trace = {}
+    for ligne in _instantane(atelier, jeton)[0].splitlines():
+        with contextlib.suppress(ValueError, TypeError):  # dernière ligne coupée
+            trace.update(json.loads(ligne))
+    nom = trace.get("nom")
+    if not isinstance(nom, str) or "/" in nom:
+        return False
+    temporaire = TEMPORAIRE.format(nom) + jeton
+    try:
+        infos = os.stat(temporaire, dir_fd=fd, follow_symlinks=False)
+    except FileNotFoundError:
+        return True
+    if not stat.S_ISREG(infos.st_mode):
+        return False
+    if "inode" not in trace:  # coupure avant d'avoir noté l'inode : seul un fichier encore vide est le nôtre
+        prouve = infos.st_size == 0 and infos.st_nlink == 1
+    else:  # même inode, et rien à perdre : autre nom sur le même contenu, fichier vide ou contenu annoncé
+        prouve = trace["inode"] == [infos.st_dev, infos.st_ino] and (
+            infos.st_nlink > 1 or infos.st_size == 0
+            or _empreinte(_instantane(fd, temporaire)[0]) == trace.get("empreinte"))
+    if prouve:
+        os.unlink(temporaire, dir_fd=fd)
+    return prouve
+
+
+def _residus(fd, nom):
+    """Fichiers au nom de temporaire restés à côté de `nom` : conservés, à examiner par un humain."""
+    return sorted(e for e in os.listdir(fd) if e.startswith(TEMPORAIRE.format(nom)))
 
 
 def _instantane(fd, nom):
@@ -442,33 +500,47 @@ def _ecrire_atomique(fd, dossier, nom, nouveau, ancien, mode=0o666):
 
     Tout passe par le descripteur `fd`, dont on revérifie qu'il est toujours à l'emplacement `dossier`.
     """
-    temporaire = TEMPORAIRE.format(nom) + uuid.uuid4().hex
+    jeton = uuid.uuid4().hex
+    temporaire = TEMPORAIRE.format(nom) + jeton
     neuf = ancien[0] is None
-    # un fichier neuf suit le masque et les droits par défaut du dossier, comme toute autre note
-    ouvert = os.open(temporaire, os.O_WRONLY | os.O_CREAT | os.O_EXCL, mode if neuf else 0o600, dir_fd=fd)
+    with contextlib.suppress(FileExistsError):
+        os.mkdir(ATELIER, dir_fd=fd)
+    atelier = _ouvrir_atelier(fd)
     try:
-        with open(ouvert, "wb") as flux:
-            flux.write(nouveau)
-            flux.flush()
-            if not neuf:
-                _copier_droits(fd, nom, flux.fileno())
-            os.fsync(flux.fileno())
-        _refuser_conflits(fd, nom)
-        _verifier_dossier(fd, dossier)
-        # shortcut: la synchro ne prend pas notre verrou ; il reste un instant entre cette relecture et le
-        # remplacement. À revoir si Obsidian offre un jour une écriture conditionnelle.
-        if _instantane(fd, nom) != ancien:
-            raise Conflit(f"{nom} a changé pendant l'opération : relire puis recommencer")
-        if neuf:
-            try:
-                os.link(temporaire, nom, src_dir_fd=fd, dst_dir_fd=fd)  # échoue si la note est apparue
-            except FileExistsError as erreur:
-                raise Conflit(f"{nom} est apparu pendant l'opération : relire puis recommencer") from erreur
-        else:
-            os.replace(temporaire, nom, src_dir_fd=fd, dst_dir_fd=fd)
+        _noter(atelier, jeton, nom=nom, empreinte=_empreinte(nouveau))  # l'intention, avant la création
+        # un fichier neuf suit le masque et les droits par défaut du dossier, comme toute autre note
+        ouvert = os.open(temporaire, os.O_WRONLY | os.O_CREAT | os.O_EXCL, mode if neuf else 0o600, dir_fd=fd)
+        try:
+            with open(ouvert, "wb") as flux:
+                infos = os.fstat(flux.fileno())
+                _noter(atelier, jeton, inode=[infos.st_dev, infos.st_ino])
+                flux.write(nouveau)
+                flux.flush()
+                if not neuf:
+                    _copier_droits(fd, nom, flux.fileno())
+                os.fsync(flux.fileno())
+            _refuser_conflits(fd, nom)
+            _verifier_dossier(fd, dossier)
+            # shortcut: la synchro ne prend pas notre verrou ; il reste un instant entre cette relecture et le
+            # remplacement. À revoir si Obsidian offre un jour une écriture conditionnelle.
+            if _instantane(fd, nom) != ancien:
+                raise Conflit(f"{nom} a changé pendant l'opération : relire puis recommencer")
+            if neuf:
+                try:
+                    os.link(temporaire, nom, src_dir_fd=fd, dst_dir_fd=fd)  # échoue si la note est apparue
+                except FileExistsError as erreur:
+                    raise Conflit(f"{nom} est apparu pendant l'opération : relire puis recommencer") from erreur
+            else:
+                os.replace(temporaire, nom, src_dir_fd=fd, dst_dir_fd=fd)
+        finally:
+            with contextlib.suppress(FileNotFoundError):
+                os.unlink(temporaire, dir_fd=fd)
     finally:
         with contextlib.suppress(FileNotFoundError):
-            os.unlink(temporaire, dir_fd=fd)
+            os.unlink(jeton, dir_fd=atelier)
+        os.close(atelier)
+        with contextlib.suppress(OSError):  # un autre journal peut encore s'y trouver
+            os.rmdir(ATELIER, dir_fd=fd)
     os.fsync(fd)
 
 
@@ -553,8 +625,7 @@ def _modification(autorite, projet, role, operation, empreinte):
     if role != operation:
         raise Refus(f"le rôle {role!r} ne peut pas faire cette opération (rôle requis : {operation})")
     with _verrou(autorite) as fd_autorite:
-        _nettoyer(fd_autorite, FICHIER_AUTORITE)
-        _nettoyer(fd_autorite, SECRET)
+        _reprendre(fd_autorite)
         droits = charger(autorite)
         fiche = _fiche(droits, projet)
         if role not in fiche["roles"]:
@@ -573,10 +644,16 @@ def _modification(autorite, projet, role, operation, empreinte):
             texte = _texte(octets)
             yield types.SimpleNamespace(
                 droits=droits, fiche=fiche, fd_autorite=fd_autorite, projet=projet, nom=nom, octets=octets,
-                texte=texte,
+                texte=texte, residus=_residus(fd, nom),
                 entete=lire_entete(texte),
                 ecrire=lambda neuf: _ecrire_atomique(
                     fd, droits["coffre"] / projet, nom, neuf.encode("utf-8"), lu))
+
+
+def _compte_rendu(residus, **resultat):
+    if residus:
+        resultat["residus"] = residus
+    return resultat
 
 
 def _ecrire_autorite(droits, fd):
@@ -606,7 +683,8 @@ def lire(autorite, projet):
             raise Refus(IDENTITE_ALTEREE)
         if attendue is None and presente is not None:
             raise Refus(IDENTITE_INCONNUE)
-        return {"metadonnees": entete, "empreinte": _empreinte(octets), "conflits": _conflits(fd, nom)}
+        return _compte_rendu(_residus(fd, nom), metadonnees=entete, empreinte=_empreinte(octets),
+                             conflits=_conflits(fd, nom))
 
 
 def _repondre_au_conflit(operation):
@@ -644,7 +722,7 @@ def initialiser(autorite, projet, role, empreinte=None):
         if confirmee is None:
             note.fiche["identite"] = note.fiche.pop("identite_en_attente")
             _ecrire_autorite(note.droits, note.fd_autorite)
-        return {"harness_id": identite, "ecrit": neuf is not None}
+        return _compte_rendu(note.residus, harness_id=identite, ecrit=neuf is not None)
 
 
 @_repondre_au_conflit
@@ -661,7 +739,7 @@ def qualifier(autorite, projet, valeurs, role, empreinte=None):
         ajouts = {c: v for c, v in valeurs.items() if c not in note.entete or note.entete[c] != v}
         if ajouts:
             note.ecrire(ecrire_entete(note.texte, ajouts))
-        return {"ecrit": bool(ajouts)}
+        return _compte_rendu(note.residus, ecrit=bool(ajouts))
 
 
 def _autre_porteur(coffre, fil, sauf):
@@ -710,9 +788,9 @@ def lier(autorite, projet, fil, harness_id, racine, role, empreinte=None, preuve
         if not isinstance(fils, list):
             raise Refus("harness_fils doit être une liste")
         if fil in fils:
-            return {"ecrit": False}
+            return _compte_rendu(note.residus, ecrit=False)
         note.ecrire(ecrire_entete(note.texte, {"harness_fils": [*fils, fil]}))
-        return {"ecrit": True}
+        return _compte_rendu(note.residus, ecrit=True)
 
 
 # ---------- ligne de commande : vault_projets.py metadonnees ----------
