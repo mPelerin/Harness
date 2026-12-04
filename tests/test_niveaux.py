@@ -176,6 +176,21 @@ class ModulesTest(ProjetJetable):
         self.assertIn("Juridique et données", r["documents"])
         self.assertIn("Juridique et données", r["documents_remplis"])
 
+    def test_donnees_personnelles_seul_n_exige_pas_de_comptes(self):
+        import niveaux
+
+        def rappels(module):
+            r = niveaux.resoudre({"harness_risques": [module]})
+            return " ".join(c["texte"] for c in r["controles"] if c["origine"] == f"risque:{module}")
+
+        seul = rappels("donnees-personnelles")
+        for phrase in re.split(r"(?<=\.)\s+", seul):
+            if "compte" in phrase:
+                self.assertTrue(phrase.startswith(("Sans compte", "Si le projet a une authentification")), phrase)
+        self.assertIn("Sans compte", seul)
+        self.assertIn("Si le projet a une authentification", seul)
+        self.assertIn("deux comptes", rappels("authentification"))
+
     def test_module_inconnu_signale_sans_perdre_les_autres(self):
         self.metadonnees('harness_risques: [paiment, "paiement"]\n')
         r = self.resoudre(code=1)

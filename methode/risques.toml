@@ -14,7 +14,7 @@ revue_angles = [4, 5]
 documents = ["Juridique et données", "Données", "Sécurité"]
 controle = [
   { ou = "porte-1", texte = "Un ticket qui touche à des données personnelles le dit, et attend un second go avant le code." },
-  { ou = "porte-2", texte = "Avec de vrais comptes de test, l'un ne voit pas les données de l'autre. Les données d'essai sont inventées." },
+  { ou = "porte-2", texte = "Les données d'essai sont inventées. Sans compte utilisateur, la collecte est essayée telle quelle : rien de ce qui est saisi ne reste visible au visiteur suivant. Si le projet a une authentification, deux comptes de test montrent que l'un ne voit pas les données de l'autre." },
   { ou = "revue", texte = "Rien de personnel dans les journaux, rien de trop à l'écran. La note Juridique et données donne la règle." },
 ]
 
@@ -37,7 +37,7 @@ revue_angles = [3, 4]
 documents = ["Sécurité", "Données"]
 controle = [
   { ou = "porte-1", texte = "Un ticket qui touche aux droits d'accès le dit, et attend un second go avant le code." },
-  { ou = "porte-2", texte = "Le mauvais compte est essayé : il est refusé." },
+  { ou = "porte-2", texte = "Le mauvais compte est essayé : il est refusé. Avec deux comptes de test, l'un ne voit pas les données de l'autre." },
   { ou = "revue", texte = "Les droits sont vérifiés côté serveur, pas seulement à l'écran." },
 ]
 
