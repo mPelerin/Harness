@@ -29,7 +29,7 @@ test('la découverte publique annonce la ressource et l’émetteur configurés'
     bearer_methods_supported: ['header'],
   });
   assert.equal((await request(metadataPath, { method: 'POST' })).status, 405);
-  assert.equal((await request('/mcp')).status, 404);
+  assert.equal((await request('/autre')).status, 404);
 });
 
 test('la recette annonce la découverte et refuse toute initialisation ou demande d’outil', async (t) => {
@@ -42,7 +42,7 @@ test('la recette annonce la découverte et refuse toute initialisation ou demand
   ]) {
     const headers = { 'content-type': 'application/json', accept: 'application/json, text/event-stream' };
     if (authorization) headers.authorization = authorization;
-    const response = await request('/recette/mcp', {
+    const response = await request('/mcp', {
       method: 'POST',
       headers,
       body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params: { _meta: { 'openai/session': 'fictif' } } }),
@@ -54,9 +54,21 @@ test('la recette annonce la découverte et refuse toute initialisation ou demand
   }
 });
 
+test('le chemin local diffère du chemin OAuth public sans changer la découverte annoncée', async (t) => {
+  const request = await local(t);
+  const discovery = await request('/.well-known/oauth-protected-resource/mcp');
+  assert.equal(discovery.status, 200);
+  assert.deepEqual(await discovery.json(), await (await request(metadataPath)).json());
+  assert.equal((await request('/recette/mcp', { method: 'POST' })).status, 404);
+  const response = await request('/mcp', { method: 'POST' });
+  assert.equal(response.status, 401);
+  assert.equal(response.headers.get('www-authenticate'),
+    `Bearer resource_metadata="https://pont.example.test${metadataPath}"`);
+});
+
 test('une origine de navigateur est refusée sur la boucle locale', async (t) => {
   const request = await local(t);
-  const response = await request('/recette/mcp', { headers: { origin: 'https://client.example.test' } });
+  const response = await request('/mcp', { headers: { origin: 'https://client.example.test' } });
   assert.equal(response.status, 403);
 });
 
