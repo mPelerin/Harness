@@ -37,7 +37,8 @@ def main():
             try:
                 with open(a.revue_preventive, encoding='utf-8') as f: verdict = f.read()
             except OSError: return refuse('revue préventive illisible')
-            if not re.search(r'^\s*verdict\s*:\s*(?:approuvé|approuve|approuvée)(?:\s+avec\s+réserves)?\s*$', verdict, re.I | re.M): return refuse('verdict de revue préventive absent')
+            lignes = [ligne for ligne in verdict.splitlines() if re.match(r'^[ \t]*verdict[ \t]*:', ligne, re.I)]
+            if len(lignes) != 1 or not re.fullmatch(r'[ \t]*verdict[ \t]*:[ \t]*(?:approuvé|approuve|approuvée)(?:[ \t]+avec[ \t]+réserves)?[ \t]*', lignes[0], re.I): return refuse('verdict de revue préventive absent ou ambigu')
         if a.role in ('dev','correction'):
             if a.model == 'claude-haiku-5-5' and a.complexite == 'haute': return refuse('Haiku interdit en complexité haute')
             if a.model in ('claude-sonnet-5-5','gpt-6.2-sol') and not a.urgence_extreme_autorisee: return refuse('urgence extrême non autorisée')

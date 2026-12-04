@@ -229,6 +229,9 @@ class RevuePreventive(Aides, unittest.TestCase):
         self.assertEqual(self.lancement('codex','gpt-6.1-terra',thinking='high',extra=opts).returncode,1)
         f=Path(self.tmp.name)/'revue';f.write_text('analyse')
         self.assertEqual(self.lancement('codex','gpt-6.1-terra',thinking='high',extra=opts+['--revue-preventive',str(f)]).returncode,1)
+        for texte in ('Verdict: approuvé\nVerdict: refusé\n', 'Verdict:\napprouvé\n', 'Verdict: refusé\n', 'verdict: approuvé\nVERDICT: approuvé\n'):
+            f.write_text(texte)
+            self.assertEqual(self.lancement('codex','gpt-6.1-terra',thinking='high',extra=opts+['--revue-preventive',str(f)]).returncode,1)
         f.write_text('verdict: approuvée avec réserves\n')
         self.assertEqual(self.lancement('codex','gpt-6.1-terra',thinking='high',extra=opts+['--revue-preventive',str(f)]).returncode,0)
         self.assertEqual(self.lancement('codex','gpt-6.1-terra').returncode,0)
