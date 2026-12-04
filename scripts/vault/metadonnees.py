@@ -755,21 +755,23 @@ def qualifier(autorite, projet, valeurs, role, empreinte=None):
 
 def _autre_porteur(coffre, fil, sauf):
     """Première autre note du coffre qui porte déjà ce fil. Aucun registre : les notes sont relues."""
-    def illisible(erreur):
-        raise Refus(f"coffre illisible, collision invérifiable : {erreur.filename}")
+    diagnostic = "collision de rattachement invérifiable"
+
+    def illisible(_erreur):
+        raise Refus(diagnostic) from None
 
     for dossier, sous_dossiers, fichiers in os.walk(coffre, onerror=illisible):
         sous_dossiers[:] = [d for d in sous_dossiers if not d.startswith(".") and d != "node_modules"]
         for chemin in (Path(dossier, f) for f in sorted(fichiers) if f.lower().endswith(".md")):
-            if chemin == sauf or chemin.is_symlink() or not chemin.is_file():
-                continue
-            octets = chemin.read_bytes()
-            if b"harness_fils" not in octets:
-                continue
             try:
+                if chemin == sauf or chemin.is_symlink() or not chemin.is_file():
+                    continue
+                octets = chemin.read_bytes()
+                if b"harness_fils" not in octets:
+                    continue
                 fils = lire_entete(octets.decode("utf-8")).get("harness_fils") or []
-            except (Refus, ValueError) as erreur:
-                raise Refus(f"collision invérifiable, en-tête illisible dans {chemin} : {erreur}") from erreur
+            except (OSError, Refus, ValueError):
+                raise Refus(diagnostic) from None
             if fil in (fils if isinstance(fils, list) else [fils]):
                 return chemin
     return None

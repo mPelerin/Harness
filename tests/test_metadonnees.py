@@ -944,6 +944,18 @@ class LigneDeCommandeTest(NoteJetable):
             self.assertNotIn(secret.hex(), sortie)
             self.assertNotIn(repr(secret)[2:-1], sortie)
 
+    def test_collision_inverifiable_message_generique(self):
+        ident = self.lancer("initialiser", "Alpha", "--role", "initialisation")["harness_id"]
+        autre = self.coffre / "Beta" / "Beta.md"
+        autre.write_text("---\nharness_fils: [fil-fictif\n---\n", encoding="utf-8")
+        avant = self.note.read_bytes()
+        preuve = self.lancer("prouver", "Alpha", "--role", "association", "--fil", "fil-1", brut=True)
+        diagnostic = self.lancer(
+            "lier", "Alpha", "--role", "association", "--fil", "fil-1", "--id", ident,
+            "--racine", str(self.coffre / "Alpha"), entree=preuve, code=2)
+        self.assertEqual(self.note.read_bytes(), avant)
+        self.assertEqual(diagnostic, "Refus : collision de rattachement invérifiable\n")
+
     def test_parcours_complet(self):
         ident = self.lancer("initialiser", "Alpha", "--role", "initialisation")["harness_id"]
         empreinte = self.lancer("lire", "Alpha")["empreinte"]
