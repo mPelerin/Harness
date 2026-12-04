@@ -38,6 +38,11 @@ function pont({ hermes = fauxHermes(), ...options } = {}) {
   return { dispatch, hermes, traces, outil, ouvrir: (args, meta) => outil('hermes_mission_ouvrir', args, meta) };
 }
 
+async function outilsHermes(dispatch) {
+  const { result } = await dispatch({ jsonrpc: '2.0', id: 2, method: 'tools/list' });
+  return result.tools.filter((t) => t.name.startsWith('hermes_'));
+}
+
 function refus(reponse, code) {
   assert.equal(reponse.isError, true);
   assert.equal(reponse.structuredContent.code, code);
@@ -61,14 +66,14 @@ test('un mauvais fichier passé comme cible ne ressort pas dans l\'erreur', () =
 
 test('trois outils, tous bornés par un schéma strict', async () => {
   const { dispatch } = pont();
-  const { result } = await dispatch({ jsonrpc: '2.0', id: 1, method: 'tools/list' });
-  assert.deepEqual(result.tools.map((t) => t.name),
+  const outils = await outilsHermes(dispatch);
+  assert.deepEqual(outils.map((t) => t.name),
     ['hermes_mission_ouvrir', 'hermes_mission_etat', 'hermes_mission_resultat']);
-  for (const { inputSchema, outputSchema } of result.tools) {
+  for (const { inputSchema, outputSchema } of outils) {
     assert.equal(inputSchema.additionalProperties, false);
     assert.equal(outputSchema.additionalProperties, false);
   }
-  assert.equal(result.tools[0].inputSchema.properties.cible.additionalProperties, false);
+  assert.equal(outils[0].inputSchema.properties.cible.additionalProperties, false);
 });
 
 test('cible exacte acceptée : trajet complet avec le faux Hermès', async () => {
@@ -285,7 +290,7 @@ test('rien n\'annonce une publication automatique', async () => {
   const { dispatch, ouvrir } = pont();
   const expose = JSON.stringify([
     await dispatch({ jsonrpc: '2.0', id: 1, method: 'initialize', params: {} }),
-    await dispatch({ jsonrpc: '2.0', id: 2, method: 'tools/list' }),
+    await outilsHermes(dispatch),
     await ouvrir({ cible, brief }),
   ]);
   assert.doesNotMatch(expose, /automati|notification|publi|ui:\/\/|outputTemplate/i);

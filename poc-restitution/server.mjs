@@ -1,5 +1,6 @@
 import { createHmac, randomBytes, randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
+import { createDispatcher as creerSynthetique } from './synthetique.mjs';
 
 const versions = new Set(['2024-11-05', '2025-03-26', '2025-06-18', '2025-11-25']);
 const duree = 60 * 60 * 1000;
@@ -103,6 +104,8 @@ export function createDispatcher({ cible, hermes, clock = Date.now, trace = () =
   // shortcut: missions en mémoire, un redémarrage les oublie ; les persister avant tout envoi réel.
   const missions = new Map();
   const sel = randomBytes(32);
+  // Code repris du serveur servi, avec ses propres missions et son propre sel : rien n'est partagé.
+  const synthetique = creerSynthetique({ clock, trace });
 
   function empreinteFil(meta) {
     const fil = [meta?.['openai/session'], meta?.['openai/subject']];
@@ -205,18 +208,23 @@ export function createDispatcher({ cible, hermes, clock = Date.now, trace = () =
     switch (method) {
       case 'initialize': {
         const protocolVersion = versions.has(params.protocolVersion) ? params.protocolVersion : '2025-11-25';
-        result = { protocolVersion, capabilities: { tools: {} }, serverInfo: { name: 'paseo-phase06-pont', version: '0.2.0' } };
+        result = { protocolVersion, capabilities: { tools: {}, resources: {} }, serverInfo: { name: 'paseo-phase06-pont', version: '0.3.0' } };
         break;
       }
       case 'ping':
         result = {};
         break;
       case 'tools/list':
-        result = { tools };
+        result = { tools: [...synthetique(request).result.tools, ...tools] };
         break;
       case 'tools/call':
+        if (typeof params?.name === 'string' && params.name.startsWith('mission_test_')) return synthetique(request);
         result = await call(params);
         break;
+      case 'resources/list':
+      case 'resources/templates/list':
+      case 'resources/read':
+        return synthetique(request);
       default:
         return { ...envelope, error: { code: -32601, message: 'Méthode inconnue.' } };
     }
