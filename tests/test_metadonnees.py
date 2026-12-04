@@ -1,3 +1,4 @@
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -165,7 +166,8 @@ class NoteJetable(CoffreJetable):
         self.note.write_text(self.CORPS, encoding="utf-8")
 
     def pin(self, projet="Alpha"):
-        return json.loads((self.autorite / "autorisations.json").read_text())["projets"][projet].get("harness_id")
+        """Empreinte d'identité confirmée dans l'autorité."""
+        return json.loads((self.autorite / "autorisations.json").read_text())["projets"][projet].get("identite")
 
     def init(self, **options):
         return m.initialiser(self.autorite, "Alpha", "initialisation", **options)
@@ -199,7 +201,7 @@ class IdentiteEtRolesTest(NoteJetable):
         octets = self.note.read_bytes()
         self.assertEqual(self.init(), {"harness_id": premier["harness_id"], "ecrit": False})
         self.assertEqual(self.note.read_bytes(), octets)
-        self.assertEqual(self.pin(), premier["harness_id"])
+        self.assertRegex(self.pin(), "^[0-9a-f]{64}$")
         self.assertEqual(self.note.read_text(encoding="utf-8"), self.CORPS.replace(
             "inconnue: 'x'\n", f"inconnue: 'x'\nharness_id: {premier['harness_id']}\nharness_racine: \"Alpha\"\n"))
 
@@ -243,19 +245,14 @@ class IdentiteEtRolesTest(NoteJetable):
 
     def test_harness_id_modifie_a_la_main(self):
         ident = self.init()["harness_id"]
+        epingle = self.pin()
         texte = self.note.read_text(encoding="utf-8")
         for faux in ("3f2b8c1e-9a4d-4e7b-8c2a-1d5e6f7a8b9c", '""'):
             self.note.write_text(texte.replace(ident, faux), encoding="utf-8")
             for action in (self.init, lambda: self.qualifier(harness_niveau="light"),
                            lambda: m.lire(self.autorite, "Alpha")):
                 self.refuse_sans_rien_changer(action)
-        self.assertEqual(self.pin(), ident)
-
-    def test_harness_id_efface_est_restaure_a_l_identique(self):
-        ident = self.init()["harness_id"]
-        self.note.write_text(self.CORPS, encoding="utf-8")
-        self.refuse_sans_rien_changer(lambda: self.qualifier(harness_niveau="light"))
-        self.assertEqual(self.init()["harness_id"], ident)
+        self.assertEqual(self.pin(), epingle)
 
     def test_identifiant_inconnu_de_l_autorite_jamais_adopte(self):
         self.note.write_text("---\nharness_id: 3f2b8c1e-9a4d-4e7b-8c2a-1d5e6f7a8b9c\n---\n", encoding="utf-8")
@@ -356,10 +353,11 @@ class ConflitsEtRepriseTest(NoteJetable):
 
     def test_reprise_apres_interruption(self):
         self.interrompre(self.init, "replace")
-        ident = self.pin()
+        self.assertIsNone(self.pin())
         self.assertEqual(self.note.read_text(encoding="utf-8"), self.CORPS)
         self.assertEqual(len(self.fichiers()), 2)
-        self.assertEqual(self.init(), {"harness_id": ident, "ecrit": True})
+        self.assertTrue(self.init()["ecrit"])
+        self.assertIsNotNone(self.pin())
         self.assertEqual(self.fichiers(), ["Alpha.md"])
         self.assertEqual(self.note.read_text(encoding="utf-8").count("harness_id"), 1)
 
@@ -561,6 +559,59 @@ class ConcurrenceTest(NoteJetable):
             fils[0].join(10)
         meta = m.lire(self.autorite, "Alpha")["metadonnees"]
         self.assertEqual((meta.get("harness_niveau"), meta.get("harness_mobile")), ("light", "pwa"))
+
+
+class IdentiteSansCopieTest(NoteJetable):
+    """La note est la source de vérité ; l'autorité ne garde qu'une empreinte de contrôle."""
+
+    def fiche(self):
+        return json.loads((self.autorite / "autorisations.json").read_text(encoding="utf-8"))["projets"]["Alpha"]
+
+    def test_l_autorite_ne_garde_qu_une_empreinte(self):
+        ident = self.init()["harness_id"]
+        self.assertNotIn(ident, (self.autorite / "autorisations.json").read_text(encoding="utf-8"))
+        self.assertEqual(self.fiche(), {"roles": TOUS, "identite": hashlib.sha256(
+            json.dumps([ident, "Alpha"]).encode()).hexdigest()})
+
+    def test_identifiant_supprime_ou_modifie_jamais_restaure(self):
+        ident = self.init()["harness_id"]
+        texte = self.note.read_text(encoding="utf-8")
+        for altere in (self.CORPS, texte.replace(ident, "3f2b8c1e-9a4d-4e7b-8c2a-1d5e6f7a8b9c")):
+            self.note.write_text(altere, encoding="utf-8")
+            for action in (self.init, lambda: self.qualifier(harness_niveau="light"),
+                           lambda: m.lire(self.autorite, "Alpha")):
+                with self.assertRaisesRegex(m.Refus, "historique LiveSync"):
+                    action()
+                self.assertEqual(self.note.read_text(encoding="utf-8"), altere)
+        self.note.unlink()
+        with self.assertRaisesRegex(m.Refus, "historique LiveSync"):
+            self.init()
+        self.assertFalse(self.note.exists())
+
+    def test_coupure_apres_la_note_confirmee_a_la_relance(self):
+        vrai_replace, passages = os.replace, []
+
+        def replace(source, cible, **options):
+            if cible == "autorisations.json":
+                passages.append(cible)
+                if len(passages) == 2:
+                    raise KeyboardInterrupt
+            vrai_replace(source, cible, **options)
+
+        with patch.object(m.os, "replace", replace), self.assertRaises(KeyboardInterrupt):
+            self.init()
+        ident = m.lire_entete(self.note.read_text(encoding="utf-8"))["harness_id"]
+        self.assertNotIn("identite", self.fiche())
+        self.assertEqual(self.init(), {"harness_id": ident, "ecrit": False})
+        self.assertEqual(sorted(self.fiche()), ["identite", "roles"])
+
+    def test_ancienne_autorite_avec_identifiant_en_clair_migree(self):
+        ident = "3f2b8c1e-9a4d-4e7b-8c2a-1d5e6f7a8b9c"
+        self.autoriser({"Alpha": {"roles": TOUS, "harness_id": ident}})
+        self.note.write_text(f'---\nharness_id: {ident}\nharness_racine: "Alpha"\n---\n', encoding="utf-8")
+        self.assertTrue(self.qualifier(harness_niveau="light")["ecrit"])
+        self.assertNotIn(ident, (self.autorite / "autorisations.json").read_text(encoding="utf-8"))
+        self.assertEqual(m.lire(self.autorite, "Alpha")["metadonnees"]["harness_id"], ident)
 
 
 class LigneDeCommandeTest(NoteJetable):

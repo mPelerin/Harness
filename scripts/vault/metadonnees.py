@@ -8,6 +8,10 @@ from pathlib import Path
 
 FICHIER_AUTORITE = "autorisations.json"
 VERROU = ".harness.verrou"
+IDENTITE_ALTEREE = ("harness_id supprimé ou modifié dans une note déjà initialisée. Rien n'est restauré "
+                    "automatiquement : retrouvez la bonne version de la note dans l'historique LiveSync.")
+IDENTITE_INCONNUE = ("harness_id présent dans la note mais non confirmé par cette autorité : jamais adopté ni "
+                     "écrasé. Après une initialisation interrompue, relancez initialiser.")
 CLES_ROLE = {
     "initialisation": ("harness_id", "harness_racine"),
     "qualification": ("harness_niveau", "harness_risques", "harness_techno", "harness_mobile", "harness_incubation"),
@@ -178,6 +182,15 @@ def parties(relatif):
     return noms
 
 
+def _identite(harness_id, racine):
+    """Ce que l'autorité retient d'une identité : de quoi la contrôler, pas de quoi la restaurer."""
+    return hashlib.sha256(json.dumps([harness_id, racine]).encode("utf-8")).hexdigest()
+
+
+def _concorde(harness_id, racine, empreinte):
+    return isinstance(harness_id, str) and _identite(harness_id, racine) == empreinte
+
+
 def charger(dossier):
     """Lit et valide l'autorité d'une installation."""
     try:
@@ -195,23 +208,28 @@ def charger(dossier):
             raise ValueError("coffre absolu et table des projets attendus")
         if dossier.is_relative_to(coffre):
             raise Refus(f"l'autorité ne doit jamais être dans le coffre : {dossier}")
-        identites = []
+        identites, ancien_format = [], False
         for racine, fiche in projets.items():
             if any(n.startswith(".") or n == "node_modules" for n in parties(racine)):
                 raise Refus(f"racine non autorisée : {racine!r}")
             roles = fiche["roles"]
             if not isinstance(roles, list) or any(r not in list(CLES_ROLE) for r in roles):
                 raise ValueError(f"rôles inconnus pour {racine}")
-            if "harness_id" in fiche:
-                ident = fiche["harness_id"]
+            if "harness_id" in fiche:  # ancien format, identifiant en clair : remplacé par son empreinte
+                ident = fiche.pop("harness_id")
                 if str(uuid.UUID(ident)) != ident or uuid.UUID(ident).version != 4:
                     raise ValueError(f"harness_id invalide pour {racine}")
                 identites.append(ident)
+                fiche["identite"], ancien_format = _identite(ident, racine), True
+            if any(c in fiche and not re.fullmatch("[0-9a-f]{64}", fiche[c])
+                   for c in ("identite", "identite_en_attente")):
+                raise ValueError(f"empreinte d'identité invalide pour {racine}")
         if len(identites) != len(set(identites)):
             raise ValueError("deux projets portent le même harness_id")
     except (OSError, ValueError, KeyError, TypeError, AttributeError) as erreur:
         raise Refus(f"autorité illisible ou invalide : {erreur}") from erreur
-    return {"dossier": dossier, "coffre": coffre, "projets": projets, "brut": brut}
+    return {"dossier": dossier, "coffre": coffre, "projets": projets, "brut": brut, "donnees": donnees,
+            "ancien_format": ancien_format}
 
 
 @contextlib.contextmanager
@@ -449,6 +467,8 @@ def _modification(autorite, projet, role, operation, empreinte):
         droits["lu"] = _instantane(fd_autorite, FICHIER_AUTORITE)
         if droits["lu"][0] != droits["brut"]:
             raise Conflit("l'autorité a changé pendant la lecture : recommencer")
+        if droits["ancien_format"]:
+            _ecrire_autorite(droits, fd_autorite)
         with garde(droits, projet, _nom_note(projet), ecriture=True) as (fd, nom):
             _refuser_conflits(fd, nom)
             lu = _instantane(fd, nom)
@@ -457,16 +477,25 @@ def _modification(autorite, projet, role, operation, empreinte):
                 raise Conflit(f"{nom} a changé depuis votre lecture : relire puis recommencer")
             texte = _texte(octets)
             yield types.SimpleNamespace(
-                droits=droits, fiche=fiche, fd_autorite=fd_autorite, nom=nom, octets=octets, texte=texte,
+                droits=droits, fiche=fiche, fd_autorite=fd_autorite, projet=projet, nom=nom, octets=octets,
+                texte=texte,
                 entete=lire_entete(texte),
                 ecrire=lambda neuf: _ecrire_atomique(
                     fd, droits["coffre"] / projet, nom, neuf.encode("utf-8"), lu))
 
 
+def _ecrire_autorite(droits, fd):
+    nouveau = (json.dumps(droits["donnees"], ensure_ascii=False, indent=2) + "\n").encode("utf-8")
+    _ecrire_atomique(fd, droits["dossier"], FICHIER_AUTORITE, nouveau, droits["lu"])
+    droits["lu"] = _instantane(fd, FICHIER_AUTORITE)
+
+
 def _controler_identite(note):
-    attendu = note.fiche.get("harness_id")
-    if attendu is None or note.entete.get("harness_id") != attendu:
-        raise Refus("harness_id absent ou différent de celui de l'autorité : projet non initialisé ou note modifiée")
+    attendue = note.fiche.get("identite")
+    if attendue is None:
+        raise Refus("projet non initialisé dans cette autorité : lancez initialiser")
+    if not _concorde(note.entete.get("harness_id"), note.projet, attendue):
+        raise Refus(IDENTITE_ALTEREE)
 
 
 def lire(autorite, projet):
@@ -477,8 +506,11 @@ def lire(autorite, projet):
         if octets is None:
             raise Refus(f"note absente : {projet}/{nom}")
         entete = lire_entete(_texte(octets))
-        if entete.get("harness_id") != fiche.get("harness_id"):
-            raise Refus("harness_id de la note différent de celui de l'autorité")
+        attendue, presente = fiche.get("identite"), entete.get("harness_id")
+        if attendue is not None and not _concorde(presente, projet, attendue):
+            raise Refus(IDENTITE_ALTEREE)
+        if attendue is None and presente is not None:
+            raise Refus(IDENTITE_INCONNUE)
         return {"metadonnees": entete, "empreinte": _empreinte(octets), "conflits": _conflits(fd, nom)}
 
 
@@ -497,23 +529,25 @@ def _repondre_au_conflit(operation):
 def initialiser(autorite, projet, role, empreinte=None):
     """Crée la note ou ajoute harness_id et harness_racine absents."""
     with _modification(autorite, projet, role, "initialisation", empreinte) as note:
-        attendu = note.fiche.get("harness_id")
-        if note.entete.get("harness_id") not in (None, attendu):
-            raise Refus("harness_id de la note inconnu de l'autorité ou modifié : jamais adopté ni écrasé")
-        identite = attendu or str(uuid.uuid4())
+        confirmee, presente = note.fiche.get("identite"), note.entete.get("harness_id")
+        if confirmee is not None:
+            _controler_identite(note)  # supprimé ou modifié : refus, aucune restauration
+        elif presente is not None and not _concorde(presente, projet, note.fiche.get("identite_en_attente")):
+            raise Refus(IDENTITE_INCONNUE)
+        identite = presente if presente is not None else str(uuid.uuid4())
         ajouts = {c: v for c, v in (("harness_id", identite), ("harness_racine", projet))
                   if note.entete.get(c) is None}
         depart = note.texte if note.octets is not None else f"# {note.nom.removesuffix('.md')}\n"
         neuf = ecrire_entete(depart, ajouts) if ajouts else None
-        if attendu is None:
-            # l'autorité d'abord : après une interruption, la relance reprend le même identifiant
-            donnees = json.loads(note.droits["brut"])
-            donnees["projets"][projet]["harness_id"] = identite
-            _ecrire_atomique(note.fd_autorite, note.droits["dossier"], FICHIER_AUTORITE,
-                             (json.dumps(donnees, ensure_ascii=False, indent=2) + "\n").encode("utf-8"),
-                             note.droits["lu"])
+        if confirmee is None and presente is None:
+            # trace d'intention : après une coupure, la relance saura confirmer la note écrite
+            note.fiche["identite_en_attente"] = _identite(identite, projet)
+            _ecrire_autorite(note.droits, note.fd_autorite)
         if neuf is not None:
             note.ecrire(neuf)
+        if confirmee is None:
+            note.fiche["identite"] = note.fiche.pop("identite_en_attente")
+            _ecrire_autorite(note.droits, note.fd_autorite)
         return {"harness_id": identite, "ecrit": neuf is not None}
 
 
@@ -563,7 +597,7 @@ def lier(autorite, projet, fil, harness_id, racine, role, empreinte=None):
         raise Refus(f"identifiant de fil invalide : {fil!r}")
     with _modification(autorite, projet, role, "association", empreinte) as note:
         _controler_identite(note)
-        if harness_id != note.fiche["harness_id"]:
+        if harness_id != note.entete["harness_id"]:
             raise Refus("le fil annonce un harness_id qui n'est pas celui du projet")
         reelle = note.droits["coffre"] / projet
         if not os.path.isabs(racine) or Path(os.path.realpath(racine)) != reelle:

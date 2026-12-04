@@ -34,9 +34,13 @@ Les droits sont écrits dans `<DOSSIER_AUTORITE>/autorisations.json`, un fichier
 }
 ```
 
-La clé d'un projet est sa racine, relative au coffre. Vous écrivez les entrées et les rôles à la main. Le module n'y ajoute qu'une chose, le `harness_id`, à la première initialisation.
+La clé d'un projet est sa racine, relative au coffre. Vous écrivez les entrées et les rôles à la main.
 
-Si la note porte un identifiant différent de celui de l'autorité, les opérations sont refusées. Un identifiant effacé est remis à l'identique par `initialiser`. Un identifiant que l'autorité ne connaît pas n'est jamais adopté. Pour une deuxième installation sur un coffre déjà initialisé, recopiez vous-même le `harness_id` dans son autorité.
+À la première initialisation, le module ajoute `identite`, une empreinte SHA-256 du `harness_id` et de la racine. L'identifiant lui-même n'est écrit que dans la note, qui reste la source de vérité. L'empreinte sert seulement à repérer une modification.
+
+Un `harness_id` supprimé ou modifié dans une note déjà initialisée bloque toutes les opérations, y compris quand la note entière a disparu. Rien n'est restauré automatiquement. Retrouvez la bonne version de la note dans l'historique LiveSync. Un identifiant que l'autorité ne connaît pas n'est jamais adopté. Pour une deuxième autorité sur un projet déjà initialisé, recopiez vous-même la valeur `identite`.
+
+Une autorité au premier format, avec `harness_id` en clair, est convertie à la première écriture.
 
 ## Rôles
 
