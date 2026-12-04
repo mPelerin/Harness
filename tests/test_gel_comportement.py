@@ -118,18 +118,19 @@ class NouveauProjetActuelTest(unittest.TestCase):
         self.assertEqual(self.lancer("Nom Refusé").returncode, 2)
 
 
-# Doublures : le parcours Next.js se joue sans réseau ni Node.
+# Doublures : le parcours Next.js se joue sans réseau ni Node. Chacune note ses appels.
 FAUX_OUTILS = {
-    "npx": '#!/bin/sh\ncase "$*" in *create-next-app*) mkdir code && echo "{}" > code/package.json && : > code/.gitignore ;; esac\n',
-    "npm": "#!/bin/sh\nexit 0\n",
-    "node": "#!/bin/sh\nexit 0\n",
+    "npx": 'case "$*" in *create-next-app*) mkdir code && echo "{}" > code/package.json && : > code/.gitignore ;; esac\n',
+    "npm": "",
+    "node": "",
 }
 
 
 def poser_faux_outils(dossier):
     dossier.mkdir()
-    for nom, contenu in FAUX_OUTILS.items():
-        (dossier / nom).write_text(contenu, encoding="utf-8")
+    for nom, suite in FAUX_OUTILS.items():
+        (dossier / nom).write_text(f'#!/bin/sh\necho "{nom} $*" >> "$(dirname "$0")/appels"\n{suite}',
+                                   encoding="utf-8")
         (dossier / nom).chmod(0o755)
 
 
@@ -143,6 +144,7 @@ class VaultAvecOutils(unittest.TestCase):
         self.vault = racine / "vault"
         (self.vault / "_Méthode").mkdir(parents=True)
         poser_faux_outils(racine / "outils")
+        self.appels = racine / "outils/appels"
         self.conf = racine / "harness.conf"
         auteur = {f"GIT_{qui}_{quoi}": "essai@example.com" if quoi == "EMAIL" else "Essai"
                   for qui in ("AUTHOR", "COMMITTER") for quoi in ("NAME", "EMAIL")}
@@ -171,6 +173,9 @@ class ParcoursNextTest(VaultAvecOutils):
                         "code/vitest.config.ts", "code/README.md", ".git/HEAD"):
             self.assertTrue((projet / fichier).is_file(), fichier)
         self.assertFalse((projet / "README.md").exists())
+        appels = self.appels.read_text(encoding="utf-8").splitlines()
+        for attendu in ("npx lefthook install", "npm run verifier"):
+            self.assertIn(attendu, appels)
 
 
 if __name__ == "__main__":
