@@ -3,10 +3,11 @@
 La note synchronisée est la source de vérité. Les droits viennent d'un fichier hors du coffre,
 <DOSSIER_AUTORITE>/autorisations.json. Contrat et limites : docs/obsidian-metadonnees.md.
 """
-import contextlib, hashlib, json, os, re, stat, sys, types, unicodedata, uuid
+import contextlib, errno, functools, hashlib, json, os, re, stat, sys, types, unicodedata, uuid
 from pathlib import Path
 
 FICHIER_AUTORITE = "autorisations.json"
+VERROU = ".harness.verrou"
 CLES_ROLE = {
     "initialisation": ("harness_id", "harness_racine"),
     "qualification": ("harness_niveau", "harness_risques", "harness_techno", "harness_mobile", "harness_incubation"),
@@ -214,8 +215,9 @@ def charger(dossier):
 
 
 @contextlib.contextmanager
-def garde(autorite, projet, relatif, nettoyer=False):
+def garde(autorite, projet, relatif, ecriture=False):
     """Ouvre le dossier parent de `relatif` dans la racine de `projet` et rend (descripteur, nom).
+    En écriture, ce dossier est verrouillé le temps de l'opération et la reprise y est faite.
 
     Seule porte d'accès à une racine. Aucun lien symbolique n'est suivi, et le descripteur
     reste sur le dossier contrôlé même si quelqu'un le remplace ensuite.
@@ -238,14 +240,32 @@ def garde(autorite, projet, relatif, nettoyer=False):
                     suivant = os.open(nom, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=fd)
                     os.close(fd)
                     fd = suivant
-            if nettoyer:
-                _nettoyer(fd, noms[-1])
-            _controler_fichier(fd, noms[-1])
         except OSError as erreur:
             raise Refus(f"chemin inaccessible : {cible} ({erreur.strerror})") from erreur
-        yield fd, noms[-1]
+        with _verrou_racine(fd) if ecriture else contextlib.nullcontext():
+            if ecriture:
+                _nettoyer(fd, noms[-1])
+            _controler_fichier(fd, noms[-1])
+            yield fd, noms[-1]
     finally:
         os.close(fd)
+
+
+@contextlib.contextmanager
+def _verrou_racine(fd):
+    """Verrou commun à tous les écrivains d'une racine, quelle que soit leur autorité."""
+    import fcntl
+    try:
+        ouvert = os.open(VERROU, os.O_RDONLY | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK, 0o666, dir_fd=fd)
+    except OSError as erreur:
+        raise Refus(f"verrou de la racine inutilisable : {VERROU} ({erreur.strerror})") from erreur
+    try:
+        if not stat.S_ISREG(os.fstat(ouvert).st_mode):
+            raise Refus(f"verrou de la racine inutilisable : {VERROU} n'est pas un fichier ordinaire")
+        fcntl.flock(ouvert, fcntl.LOCK_EX)
+        yield
+    finally:
+        os.close(ouvert)
 
 
 def _refuser_sosie(fd, nom):
@@ -276,13 +296,22 @@ def _nettoyer(fd, nom):
             os.unlink(entree, dir_fd=fd)
 
 
-def _contenu(fd, nom):
+def _instantane(fd, nom):
+    """(contenu, (périphérique, inode)) du fichier ordinaire, ou (None, None) s'il n'existe pas."""
     try:
-        ouvert = os.open(nom, os.O_RDONLY | os.O_NOFOLLOW, dir_fd=fd)
+        ouvert = os.open(nom, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=fd)
     except FileNotFoundError:
-        return None
+        return None, None
+    except OSError as erreur:
+        if erreur.errno != errno.ELOOP:
+            raise
+        raise Conflit(f"{nom} est devenu un lien symbolique") from erreur
+    infos = os.fstat(ouvert)
+    if not stat.S_ISREG(infos.st_mode):
+        os.close(ouvert)
+        raise Conflit(f"{nom} n'est plus un fichier ordinaire")
     with open(ouvert, "rb") as flux:
-        return flux.read()
+        return flux.read(), (infos.st_dev, infos.st_ino)
 
 
 def _texte(octets):
@@ -310,7 +339,10 @@ def _refuser_conflits(fd, nom):
 
 def _copier_droits(fd, nom, vers):
     """Reporte sur le remplaçant le mode, les listes de droits (ACL) et les attributs de l'original."""
-    origine = os.open(nom, os.O_RDONLY | os.O_NOFOLLOW, dir_fd=fd)
+    try:
+        origine = os.open(nom, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=fd)
+    except OSError as erreur:
+        raise Conflit(f"{nom} a changé pendant l'opération ({erreur.strerror})") from erreur
     try:
         os.fchmod(vers, stat.S_IMODE(os.fstat(origine).st_mode))
         for attribut in os.listxattr(origine) if hasattr(os, "listxattr") else ():
@@ -332,27 +364,28 @@ def _verifier_dossier(fd, chemin):
 
 
 def _ecrire_atomique(fd, dossier, nom, nouveau, ancien):
-    """Remplace `nom` d'un seul coup, seulement s'il contient encore `ancien` (None : n'existe pas).
+    """Remplace `nom` d'un seul coup, seulement s'il est resté celui de l'instantané `ancien`.
 
     Tout passe par le descripteur `fd`, dont on revérifie qu'il est toujours à l'emplacement `dossier`.
     """
     temporaire = TEMPORAIRE.format(nom) + uuid.uuid4().hex
+    neuf = ancien[0] is None
     # un fichier neuf suit le masque et les droits par défaut du dossier, comme toute autre note
-    ouvert = os.open(temporaire, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o666 if ancien is None else 0o600, dir_fd=fd)
+    ouvert = os.open(temporaire, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o666 if neuf else 0o600, dir_fd=fd)
     try:
         with open(ouvert, "wb") as flux:
             flux.write(nouveau)
             flux.flush()
-            if ancien is not None:
+            if not neuf:
                 _copier_droits(fd, nom, flux.fileno())
             os.fsync(flux.fileno())
         _refuser_conflits(fd, nom)
+        _verifier_dossier(fd, dossier)
         # shortcut: la synchro ne prend pas notre verrou ; il reste un instant entre cette relecture et le
         # remplacement. À revoir si Obsidian offre un jour une écriture conditionnelle.
-        if _contenu(fd, nom) != ancien:
+        if _instantane(fd, nom) != ancien:
             raise Conflit(f"{nom} a changé pendant l'opération : relire puis recommencer")
-        _verifier_dossier(fd, dossier)
-        if ancien is None:
+        if neuf:
             try:
                 os.link(temporaire, nom, src_dir_fd=fd, dst_dir_fd=fd)  # échoue si la note est apparue
             except FileExistsError as erreur:
@@ -413,9 +446,13 @@ def _modification(autorite, projet, role, operation, empreinte):
         fiche = _fiche(droits, projet)
         if role not in fiche["roles"]:
             raise Refus(f"rôle {role} non accordé à {projet} par l'autorité")
-        with garde(droits, projet, _nom_note(projet), nettoyer=True) as (fd, nom):
+        droits["lu"] = _instantane(fd_autorite, FICHIER_AUTORITE)
+        if droits["lu"][0] != droits["brut"]:
+            raise Conflit("l'autorité a changé pendant la lecture : recommencer")
+        with garde(droits, projet, _nom_note(projet), ecriture=True) as (fd, nom):
             _refuser_conflits(fd, nom)
-            octets = _contenu(fd, nom)
+            lu = _instantane(fd, nom)
+            octets = lu[0]
             if empreinte is not None and empreinte != _empreinte(octets):
                 raise Conflit(f"{nom} a changé depuis votre lecture : relire puis recommencer")
             texte = _texte(octets)
@@ -423,7 +460,7 @@ def _modification(autorite, projet, role, operation, empreinte):
                 droits=droits, fiche=fiche, fd_autorite=fd_autorite, nom=nom, octets=octets, texte=texte,
                 entete=lire_entete(texte),
                 ecrire=lambda neuf: _ecrire_atomique(
-                    fd, droits["coffre"] / projet, nom, neuf.encode("utf-8"), octets))
+                    fd, droits["coffre"] / projet, nom, neuf.encode("utf-8"), lu))
 
 
 def _controler_identite(note):
@@ -436,7 +473,7 @@ def lire(autorite, projet):
     droits = charger(autorite)
     fiche = _fiche(droits, projet)
     with garde(droits, projet, _nom_note(projet)) as (fd, nom):
-        octets = _contenu(fd, nom)
+        octets = _instantane(fd, nom)[0]
         if octets is None:
             raise Refus(f"note absente : {projet}/{nom}")
         entete = lire_entete(_texte(octets))
@@ -445,6 +482,18 @@ def lire(autorite, projet):
         return {"metadonnees": entete, "empreinte": _empreinte(octets), "conflits": _conflits(fd, nom)}
 
 
+def _repondre_au_conflit(operation):
+    """Un conflit n'est pas une panne : la note n'est pas écrite et la réponse le dit."""
+    @functools.wraps(operation)
+    def enveloppe(*arguments, **options):
+        try:
+            return operation(*arguments, **options)
+        except Conflit as conflit:
+            return {"ecrit": False, "motif": "conflit", "message": str(conflit)}
+    return enveloppe
+
+
+@_repondre_au_conflit
 def initialiser(autorite, projet, role, empreinte=None):
     """Crée la note ou ajoute harness_id et harness_racine absents."""
     with _modification(autorite, projet, role, "initialisation", empreinte) as note:
@@ -462,12 +511,13 @@ def initialiser(autorite, projet, role, empreinte=None):
             donnees["projets"][projet]["harness_id"] = identite
             _ecrire_atomique(note.fd_autorite, note.droits["dossier"], FICHIER_AUTORITE,
                              (json.dumps(donnees, ensure_ascii=False, indent=2) + "\n").encode("utf-8"),
-                             note.droits["brut"])
+                             note.droits["lu"])
         if neuf is not None:
             note.ecrire(neuf)
         return {"harness_id": identite, "ecrit": neuf is not None}
 
 
+@_repondre_au_conflit
 def qualifier(autorite, projet, valeurs, role, empreinte=None):
     """Écrit les clés de qualification, et elles seules."""
     hors = sorted(set(valeurs) - set(CLES_ROLE["qualification"]))
@@ -506,6 +556,7 @@ def _autre_porteur(coffre, fil, sauf):
     return None
 
 
+@_repondre_au_conflit
 def lier(autorite, projet, fil, harness_id, racine, role, empreinte=None):
     """Rattache un fil (identifiant opaque) au projet, après vérification de l'identité et de la racine."""
     if not _texte_sur(fil):
@@ -564,10 +615,9 @@ def executer(a):
             resultat = qualifier(a.autorite, a.projet, valeurs, a.role, a.empreinte)
         else:
             resultat = lier(a.autorite, a.projet, a.fil, a.id, a.racine, a.role, a.empreinte)
-    except Conflit as erreur:
-        print(f"Conflit : {erreur}", file=sys.stderr)
-        sys.exit(3)
     except (Refus, OSError, ValueError) as erreur:
         print(f"Refus : {erreur}", file=sys.stderr)
         sys.exit(2)
     print(json.dumps(resultat, ensure_ascii=False))
+    if resultat.get("motif") == "conflit":
+        sys.exit(3)

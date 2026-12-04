@@ -1,9 +1,11 @@
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import unittest
 from unittest.mock import patch
 
@@ -171,11 +173,24 @@ class NoteJetable(CoffreJetable):
     def qualifier(self, **valeurs):
         return m.qualifier(self.autorite, "Alpha", valeurs, "qualification")
 
-    def refuse_sans_rien_changer(self, action, erreur=m.Refus):
+    def refuse_sans_rien_changer(self, action):
         avant = self.note.read_bytes()
-        with self.assertRaises(erreur):
+        with self.assertRaises(m.Refus):
             action()
         self.assertEqual(self.note.read_bytes(), avant)
+
+    def en_conflit(self, action):
+        resultat = action()
+        self.assertEqual((resultat["ecrit"], resultat["motif"]), (False, "conflit"), resultat)
+
+    def en_conflit_sans_rien_changer(self, action):
+        avant = self.note.read_bytes()
+        self.en_conflit(action)
+        self.assertEqual(self.note.read_bytes(), avant)
+
+    def fichiers(self):
+        """Contenu de la racine, hors fichier de verrou permanent."""
+        return sorted(set(os.listdir(self.note.parent)) - {".harness.verrou"})
 
 
 class IdentiteEtRolesTest(NoteJetable):
@@ -280,8 +295,8 @@ class ConflitsEtRepriseTest(NoteJetable):
                     "Alpha (Conflicted copy PC 202611281430).md"):
             double = self.note.parent / nom
             double.write_text("autre version\n", encoding="utf-8")
-            self.refuse_sans_rien_changer(lambda: self.qualifier(harness_niveau="light"), m.Conflit)
-            self.refuse_sans_rien_changer(self.init, m.Conflit)
+            self.en_conflit_sans_rien_changer(lambda: self.qualifier(harness_niveau="light"))
+            self.en_conflit_sans_rien_changer(self.init)
             self.assertEqual(m.lire(self.autorite, "Alpha")["conflits"], [nom])
             self.assertEqual(double.read_text(encoding="utf-8"), "autre version\n")
             double.unlink()
@@ -293,8 +308,8 @@ class ConflitsEtRepriseTest(NoteJetable):
         empreinte = m.lire(self.autorite, "Alpha")["empreinte"]
         with self.note.open("a", encoding="utf-8") as flux:
             flux.write("ajout venu d'un autre appareil\n")
-        self.refuse_sans_rien_changer(lambda: m.qualifier(
-            self.autorite, "Alpha", {"harness_niveau": "light"}, "qualification", empreinte=empreinte), m.Conflit)
+        self.en_conflit_sans_rien_changer(lambda: m.qualifier(
+            self.autorite, "Alpha", {"harness_niveau": "light"}, "qualification", empreinte=empreinte))
 
     def test_modification_pendant_l_ecriture(self):
         self.init()
@@ -305,10 +320,10 @@ class ConflitsEtRepriseTest(NoteJetable):
             vrai_fsync(fd)
             self.note.write_bytes(synchro)
 
-        with patch.object(m.os, "fsync", fsync), self.assertRaises(m.Conflit):
-            self.qualifier(harness_niveau="light")
+        with patch.object(m.os, "fsync", fsync):
+            self.en_conflit(lambda: self.qualifier(harness_niveau="light"))
         self.assertEqual(self.note.read_bytes(), synchro)
-        self.assertEqual(os.listdir(self.note.parent), ["Alpha.md"])
+        self.assertEqual(self.fichiers(), ["Alpha.md"])
 
     def test_note_apparue_pendant_la_creation(self):
         self.note.unlink()
@@ -318,8 +333,8 @@ class ConflitsEtRepriseTest(NoteJetable):
             self.note.write_bytes(b"venu de la synchro\n")
             vrai_link(source, cible, **options)
 
-        with patch.object(m.os, "link", link), self.assertRaises(m.Conflit):
-            self.init()
+        with patch.object(m.os, "link", link):
+            self.en_conflit(self.init)
         self.assertEqual(self.note.read_bytes(), b"venu de la synchro\n")
 
     def interrompre(self, action, fonction):
@@ -343,9 +358,9 @@ class ConflitsEtRepriseTest(NoteJetable):
         self.interrompre(self.init, "replace")
         ident = self.pin()
         self.assertEqual(self.note.read_text(encoding="utf-8"), self.CORPS)
-        self.assertEqual(len(os.listdir(self.note.parent)), 2)
+        self.assertEqual(len(self.fichiers()), 2)
         self.assertEqual(self.init(), {"harness_id": ident, "ecrit": True})
-        self.assertEqual(os.listdir(self.note.parent), ["Alpha.md"])
+        self.assertEqual(self.fichiers(), ["Alpha.md"])
         self.assertEqual(self.note.read_text(encoding="utf-8").count("harness_id"), 1)
 
     def test_reprise_apres_creation_interrompue_entre_lien_et_menage(self):
@@ -353,7 +368,7 @@ class ConflitsEtRepriseTest(NoteJetable):
         self.init()
         os.link(self.note, self.note.parent / f".Alpha.md.harness-tmp-{'0' * 32}")
         self.assertFalse(self.init()["ecrit"])
-        self.assertEqual(os.listdir(self.note.parent), ["Alpha.md"])
+        self.assertEqual(self.fichiers(), ["Alpha.md"])
 
     def test_menage_limite_aux_temporaires_du_module(self):
         autre = self.note.parent / ".Alpha.md.harness-tmp-notes"
@@ -439,7 +454,7 @@ class AssociationTest(NoteJetable):
         self.assertTrue(self.lier()["ecrit"])
         self.assertFalse(self.lier()["ecrit"])
         self.assertEqual(self.note.read_text(encoding="utf-8").count("fil-1"), 1)
-        self.assertEqual(os.listdir(self.note.parent), ["Alpha.md"])
+        self.assertEqual(self.fichiers(), ["Alpha.md"])
 
 
 class RacineDeplaceeTest(NoteJetable):
@@ -487,6 +502,67 @@ class RacineDeplaceeTest(NoteJetable):
         self.assertEqual(self.note.read_bytes(), self.avant)
 
 
+class ConcurrenceTest(NoteJetable):
+    """La note bouge entre la lecture et le remplacement."""
+
+    def setUp(self):
+        super().setUp()
+        self.init()
+        self.avant = self.note.read_bytes()
+
+    def qualifier_pendant(self, evenement):
+        vrai_fsync, fait = os.fsync, []
+
+        def fsync(fd):
+            vrai_fsync(fd)
+            if not fait:
+                fait.append(True)
+                evenement()
+
+        with patch.object(m.os, "fsync", fsync):
+            resultat = self.qualifier(harness_niveau="light")
+        self.assertEqual((resultat["ecrit"], resultat["motif"]), (False, "conflit"), resultat)
+
+    def test_note_devenue_un_lien_symbolique(self):
+        def lier():
+            self.note.unlink()
+            self.note.symlink_to(self.secret)
+
+        self.qualifier_pendant(lier)
+        self.assertTrue(self.note.is_symlink())
+        self.assertEqual(self.secret.read_text(encoding="utf-8"), "intact\n")
+
+    def test_note_remplacee_par_un_autre_fichier_au_contenu_identique(self):
+        def remplacer():
+            copie = self.note.parent / "copie"
+            copie.write_bytes(self.avant)
+            copie.replace(self.note)
+            self.inode = self.note.stat().st_ino
+
+        self.qualifier_pendant(remplacer)
+        self.assertEqual(self.note.stat().st_ino, self.inode)
+        self.assertEqual(self.note.read_bytes(), self.avant)
+
+    def test_deux_autorites_sur_la_meme_racine_ne_s_ecrasent_pas(self):
+        autre = self.autorite.parent / "autorite-2"
+        shutil.copytree(self.autorite, autre)
+        vrai_replace, fils = os.replace, []
+
+        def replace(source, cible, **options):
+            if cible == "Alpha.md" and not fils:
+                fils.append(threading.Thread(
+                    target=m.qualifier, args=(autre, "Alpha", {"harness_mobile": "pwa"}, "qualification")))
+                fils[0].start()
+                fils[0].join(0.5)  # sans verrou commun, l'autre écrit ici et sera écrasé
+            vrai_replace(source, cible, **options)
+
+        with patch.object(m.os, "replace", replace):
+            self.qualifier(harness_niveau="light")
+            fils[0].join(10)
+        meta = m.lire(self.autorite, "Alpha")["metadonnees"]
+        self.assertEqual((meta.get("harness_niveau"), meta.get("harness_mobile")), ("light", "pwa"))
+
+
 class LigneDeCommandeTest(NoteJetable):
     def lancer(self, *arguments, code=0):
         outil = Path(__file__).resolve().parents[1] / "scripts/vault/vault_projets.py"
@@ -495,16 +571,17 @@ class LigneDeCommandeTest(NoteJetable):
             env={**os.environ, "VAULT_PROJETS": str(self.dehors), "HARNESS_CONF": str(self.dehors / "absent.conf")},
             text=True, capture_output=True)
         self.assertEqual(resultat.returncode, code, resultat.stdout + resultat.stderr)
-        return json.loads(resultat.stdout) if code == 0 else resultat.stderr
+        return resultat.stderr if code == 2 else json.loads(resultat.stdout)
 
     def test_parcours_complet(self):
         ident = self.lancer("initialiser", "Alpha", "--role", "initialisation")["harness_id"]
         empreinte = self.lancer("lire", "Alpha")["empreinte"]
         self.lancer("qualifier", "Alpha", "--role", "qualification", "--empreinte", empreinte,
                     "--valeurs", '{"harness_niveau": "light"}')
-        self.assertIn("Conflit", self.lancer(
+        conflit = self.lancer(
             "qualifier", "Alpha", "--role", "qualification", "--empreinte", empreinte,
-            "--valeurs", '{"harness_niveau": "advanced"}', code=3))
+            "--valeurs", '{"harness_niveau": "advanced"}', code=3)
+        self.assertEqual((conflit["ecrit"], conflit["motif"]), (False, "conflit"))
         self.lancer("lier", "Alpha", "--role", "association", "--fil", "fil-1", "--id", ident,
                     "--racine", str(self.coffre / "Alpha"))
         self.assertEqual(self.lancer("lire", "Alpha")["metadonnees"]["harness_fils"], ["fil-1"])

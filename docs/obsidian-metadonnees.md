@@ -58,7 +58,7 @@ python3 $V qualifier Mon-appli --role qualification --valeurs '{"harness_niveau"
 python3 $V lier Mon-appli --role association --fil ID_DU_FIL --id HARNESS_ID --racine /chemin/absolu/du/coffre/Mon-appli
 ```
 
-`lire` rend une empreinte, un résumé du contenu de la note. Repassez-la avec `--empreinte` pour refuser l'écriture si la note a changé entre-temps. Le code de sortie vaut 0 si tout va bien, 2 pour un refus et 3 pour un conflit.
+`lire` rend une empreinte, un résumé du contenu de la note. Repassez-la avec `--empreinte` pour refuser l'écriture si la note a changé entre-temps. Le code de sortie vaut 0 si tout va bien, 2 pour un refus et 3 pour un conflit. Un conflit répond `{"ecrit": false, "motif": "conflit", "message": "..."}`.
 
 Le coffre vient de l'autorité. Les réglages `VAULT_PROJETS` et `RACINE_PROJETS` ne sont pas utilisés par cette sous-commande.
 
@@ -72,7 +72,9 @@ La racine est ouverte une seule fois, et tous les fichiers sont manipulés à pa
 
 ## Conflits et reprise
 
-La note est écrite dans un fichier temporaire puis remplacée d'un seul coup. Un fichier voisin comme `Mon-appli.conflict...`, `Mon-appli.sync-conflict-...` ou `Mon-appli (Conflicted copy ...)` bloque toute écriture. Comparez les deux versions, gardez la bonne, supprimez l'autre, puis relancez.
+Chaque écriture verrouille le fichier `.harness.verrou` de la racine. Deux écrivains du module passent donc l'un après l'autre, même avec des autorités différentes. Ce fichier reste en place : excluez-le de Git.
+
+La note est écrite dans un fichier temporaire puis remplacée d'un seul coup. Juste avant ce remplacement, le module relit la note et compare son contenu, son numéro de fichier (inode) et son type. Si elle a changé ou est devenue un lien symbolique, rien n'est écrit. Un fichier voisin comme `Mon-appli.conflict...`, `Mon-appli.sync-conflict-...` ou `Mon-appli (Conflicted copy ...)` bloque toute écriture. Comparez les deux versions, gardez la bonne, supprimez l'autre, puis relancez.
 
 Après une coupure, relancez la même commande. Le temporaire abandonné est retiré et le résultat est identique. Si la relance annonce un conflit à cause de `--empreinte`, l'écriture avait peut-être abouti. Vérifiez avec `lire`.
 
@@ -82,7 +84,7 @@ Le rôle est déclaré par celui qui appelle. Pour limiter un agent, donnez-lui 
 
 Le garde protège ce qui passe par le module. Il ne remplace pas les droits du système sur le coffre.
 
-La synchronisation ne respecte pas le verrou du module. Un changement arrivé dans le très court instant entre la dernière relecture et le remplacement serait écrasé.
+LiveSync, Obsidian et les éditeurs ne prennent pas le verrou du module. Un changement arrivé entre la dernière comparaison et le remplacement est écrasé sans message. Cette fenêtre est très courte mais réelle. Elle ne peut pas être fermée sans un verrou côté LiveSync. En cas de doute, l'ancienne version se cherche dans l'historique LiveSync.
 
 Deux appareils hors ligne peuvent rattacher le même fil à deux projets. La collision n'apparaît qu'après la synchronisation, au prochain rattachement de ce fil.
 
