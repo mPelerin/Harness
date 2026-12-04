@@ -224,7 +224,8 @@ JOURNAL="$ETAT/installations/$HORODATAGE.journal"
 # Garde la trace d'un changement, pour repli.sh.
 noter() {
   mkdir -p -- "$ETAT/installations"
-  printf '%s\t%s\t%s\n' "$1" "$2" "$3" >> "$JOURNAL"
+  local IFS=$'\t'
+  printf '%s\n' "$*" >> "$JOURNAL"
 }
 
 crees=0
@@ -329,7 +330,8 @@ else
       cp -p -- "$GENERE" "$avant"
     fi
     mv -f -- "$temporaire" "$GENERE"
-    noter genere "$GENERE" "$avant"
+    # L'empreinte permet à repli.sh de reconnaître un fichier modifié depuis.
+    noter genere "$GENERE" "$avant" "$(sha256sum < "$GENERE")"
     regles_changees=1
     echo "  [écrit] $(wc -l < "$GENERE") lignes"
   fi

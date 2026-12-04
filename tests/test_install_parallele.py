@@ -182,6 +182,30 @@ class RepliTest(Base):
         self.script("repli.sh", "--prefixe", self.prefixe)
         self.assertEqual(self.utile(self.prefixe), premiere)
 
+    def test_regles_generees_modifiees_depuis_le_repli_s_arrete(self):
+        genere = self.prefixe / ".local/state/harness/AGENTS.md"
+        for passage in ("première installation", "seconde installation"):
+            (self.instance / "profil.md").write_text(f"## Profil\n\n- {passage}.\n", encoding="utf-8")
+            self.script("installer.sh", "--prefixe", self.prefixe)
+            original = genere.read_bytes()
+            genere.write_bytes(original + "ajout à la main\n".encode())
+            avant = arbre(self.prefixe)
+            for options in (["--essai"], []):
+                self.assertIn("a changé depuis", self.script("repli.sh", *options, "--prefixe", self.prefixe, code=1))
+                self.assertEqual(arbre(self.prefixe), avant, passage)
+            genere.write_bytes(original)
+
+    def test_regles_generees_remplacees_par_un_lien_le_temoin_reste_intact(self):
+        self.script("installer.sh", "--prefixe", self.prefixe)
+        genere = self.prefixe / ".local/state/harness/AGENTS.md"
+        temoin = self.accueil.parent / "temoin"
+        temoin.write_bytes(genere.read_bytes())
+        genere.unlink()
+        genere.symlink_to(temoin)
+        avant = arbre(self.accueil.parent)
+        self.script("repli.sh", "--prefixe", self.prefixe, code=1)
+        self.assertEqual(arbre(self.accueil.parent), avant)
+
     def test_repli_n_ecrase_pas_ce_qui_a_change_depuis(self):
         self.script("installer.sh")
         lien = self.accueil / ".claude/CLAUDE.md"

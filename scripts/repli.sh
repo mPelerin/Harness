@@ -85,7 +85,7 @@ obstacles=0
 obstacle() { echo "  [bloqué] $*" >&2; obstacles=$((obstacles + 1)); }
 
 for ligne in "${lignes[@]}"; do
-  IFS=$'\t' read -r op a b <<< "$ligne"
+  IFS=$'\t' read -r op a b empreinte <<< "$ligne"
   if [ -n "$PREFIXE" ]; then
     case "$a" in
       "$PREFIXE"/*) ;;
@@ -107,7 +107,13 @@ for ligne in "${lignes[@]}"; do
         obstacle "sauvegarde introuvable : $b"
       fi ;;
     genere)
-      [ "$b" = "-" ] || [ -f "$b" ] || obstacle "version précédente introuvable : $b" ;;
+      # Admis : le contenu écrit par l'installation, ou celui d'avant si un repli l'a déjà rendu.
+      if [ "$b" != "-" ] && [ ! -f "$b" ]; then obstacle "version précédente introuvable : $b"
+      elif [ -L "$a" ]; then obstacle "$a a changé depuis l'installation : c'est devenu un lien"
+      elif [ -f "$a" ] && [ "$(sha256sum < "$a")" = "$empreinte" ]; then :
+      elif [ "$b" = "-" ] && [ ! -e "$a" ]; then :
+      elif [ "$b" != "-" ] && cmp -s -- "$a" "$b"; then :
+      else obstacle "$a a changé depuis l'installation"; fi ;;
     *) obstacle "ligne de journal illisible" ;;
   esac
 done
@@ -128,7 +134,7 @@ faire() {
 }
 
 for ((i = ${#lignes[@]} - 1; i >= 0; i--)); do
-  IFS=$'\t' read -r op a b <<< "${lignes[i]}"
+  IFS=$'\t' read -r op a b _ <<< "${lignes[i]}"
   case "$op" in
     lien)
       if [ -L "$a" ] && [ "$(readlink -- "$a")" = "$b" ]; then faire "retirer le lien $a" unlink -- "$a"; fi ;;
