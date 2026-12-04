@@ -2,36 +2,38 @@
 
 Un seul serveur MCP (le protocole qui permet à ChatGPT d'appeler des outils), sans dépendance, à l'écoute sur 127.0.0.1 seulement.
 
-## Démarrage de l'unité
+## Essai synthétique isolé
 
-Remplacez `<CODE>` par le dossier qui reçoit le code et `<CLE>` par le fichier de clé du profil orchestrator. Seuls les chemins figurent dans la commande.
-
-```sh
-PASEO_POC_PORT=18761 /usr/bin/node --permission \
-  --allow-fs-read=<CODE>/ \
-  --allow-fs-read=/srv/paseo-phase-06/lot2-espace-test/cible.json \
-  --allow-fs-read=<CLE> \
-  <CODE>/http.mjs \
-  --cible /srv/paseo-phase-06/lot2-espace-test/cible.json \
-  --cle <CLE>
-```
-
-`--permission` est le contrôle d'accès de Node. Sans droit d'écriture accordé, le processus ne peut écrire aucun fichier. Il ne peut pas non plus lancer un autre programme.
-
-Fichiers à copier dans `<CODE>` : `http.mjs`, `server.mjs`, `synthetique.mjs`, `hermes.mjs`, `mission.html`.
-
-## Geste dans ChatGPT
-
-Après le remplacement du code, rafraîchissez le connecteur pour qu'il relise la liste des outils.
-
-## Essai local
+Depuis ce dossier, créez un fichier temporaire avec une cible de démonstration et
+lancez le pont avec le faux Hermès intégré.
 
 ```sh
-./lancer-essai.sh /chemin/vers/cible.json   # faux Hermès, port 18762
-node --test                                 # depuis ce dossier
+cible=$(mktemp)
+trap 'rm -f "$cible"' EXIT
+cat > "$cible" <<'JSON'
+{
+  "profil_hermes": "orchestrator",
+  "projet_hermes": {
+    "id": "p_test_synthetique_pont",
+    "dossier": "/exemple-synthetique/test-pont"
+  }
+}
+JSON
+sh ./lancer-essai.sh "$cible"
 ```
 
-Le démarrage exige un chemin de cible et un mode, `--faux` ou `--cle`. En mode réel, la cible doit être la référence figée dans `server.mjs` (profil orchestrator, projet p_1cebc2e2, dossier /srv/paseo-phase-06/lot2-espace-test). Le faux Hermès refuse le port 18761.
+Le pont écoute sur `127.0.0.1:18762`. Le script utilise le mode `--faux`,
+qui refuse le port 18761. La cible décrit un dossier fictif. L'essai ne
+nécessite ni clé ni connecteur.
+
+`node --test` lance les tests avec des doublures locales. Pour isoler aussi
+leur accès réseau, le workflow exécute la suite dans un espace réseau où
+seule la boucle locale est activée.
+
+Le contrôle de correspondance du mode réel exige toujours la cible exacte
+définie dans `server.mjs`, avec le profil `orchestrator`. Le test de bout en
+bout vérifie ce contrôle avec un faux serveur local et le contrôle d'accès
+`--permission` de Node, sans droit d'écriture ni de lancement d'un autre programme.
 
 ## Outils
 

@@ -32,7 +32,7 @@ async function fauxServeur(t, repondre) {
 
 const demande = () => ({
   mission_id: randomUUID(), session: 'poc06-essai', brief: 'Dire bonjour.',
-  cible: { projet_id: 'p_1cebc2e2', dossier: '/tmp/essai', profil: 'orchestrator' },
+  cible: { projet_id: 'p_test_synthetique_pont', dossier: '/tmp/essai', profil: 'orchestrator' },
 });
 
 test('le port réel vise le profil orchestrator sur loopback', () => {

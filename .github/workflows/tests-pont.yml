@@ -2,7 +2,7 @@ name: Tests du pont isolé
 
 on:
   push:
-    branches: [preprod, phase06/lot2-chatgpt-hermes]
+    branches: [preprod, phase06/lot2-pont-isole]
     paths: ['poc-restitution/**', '.github/workflows/tests-pont.yml']
   pull_request:
     branches: [preprod]

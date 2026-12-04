@@ -8,7 +8,7 @@ const capacite = 100;
 const champsCible = ['projet_id', 'dossier', 'profil'];
 // Figée ici : un autre fichier --cible ne doit pas pouvoir rediriger le port réel.
 const cibleReference = Object.freeze({
-  projet_id: 'p_1cebc2e2', dossier: '/srv/paseo-phase-06/lot2-espace-test', profil: 'orchestrator',
+  projet_id: 'p_test_synthetique_pont', dossier: '/exemple-synthetique/test-pont', profil: 'orchestrator',
 });
 
 const schema = (properties, required = Object.keys(properties)) => ({

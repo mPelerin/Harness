@@ -115,7 +115,7 @@ test('faux déclencheur : session dérivée, aucun brief gardé', async () => {
 });
 
 const reference = {
-  projet_id: 'p_1cebc2e2', dossier: '/srv/paseo-phase-06/lot2-espace-test', profil: 'orchestrator',
+  projet_id: 'p_test_synthetique_pont', dossier: '/exemple-synthetique/test-pont', profil: 'orchestrator',
 };
 const filA = { 'openai/session': 'fil-a', 'openai/subject': 'personne' };
 const filB = { 'openai/session': 'fil-b', 'openai/subject': 'personne' };

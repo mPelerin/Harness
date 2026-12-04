@@ -19,12 +19,12 @@ function fichier(contenu) {
 
 const fichierCible = fichier(JSON.stringify({
   profil_hermes: 'orchestrator',
-  projet_hermes: { id: 'p_1cebc2e2', slug: 'essai', dossier: '/srv/essai/espace' },
+  projet_hermes: { id: 'p_test_synthetique_pont', slug: 'essai', dossier: '/srv/essai/espace' },
 }));
 const cible = chargerCible(fichierCible);
 const brief = 'Dire bonjour.';
 const reference = {
-  projet_id: 'p_1cebc2e2', dossier: '/srv/paseo-phase-06/lot2-espace-test', profil: 'orchestrator',
+  projet_id: 'p_test_synthetique_pont', dossier: '/exemple-synthetique/test-pont', profil: 'orchestrator',
 };
 const filA = { 'openai/session': 'fil-a', 'openai/subject': 'personne' };
 const filB = { 'openai/session': 'fil-b', 'openai/subject': 'personne' };
@@ -49,7 +49,7 @@ function refus(reponse, code) {
 }
 
 test('la cible se charge par chemin explicite, jamais par défaut', () => {
-  assert.deepEqual(cible, { projet_id: 'p_1cebc2e2', dossier: '/srv/essai/espace', profil: 'orchestrator' });
+  assert.deepEqual(cible, { projet_id: 'p_test_synthetique_pont', dossier: '/srv/essai/espace', profil: 'orchestrator' });
   assert.throws(() => chargerCible(), /CIBLE_ABSENTE/);
   assert.throws(() => chargerCible(fichier('{"profil_hermes":"orchestrator"}')), /CIBLE_INCOMPLETE/);
   assert.throws(() => createDispatcher({ hermes: fauxHermes() }), /CIBLE_ABSENTE/);
@@ -81,7 +81,7 @@ test('cible exacte acceptée : trajet complet avec le faux Hermès', async () =>
   const { structuredContent: vue } = await ouvrir({ cible, brief });
   assert.match(vue.mission_id, /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
   assert.equal(vue.session_hermes, `poc06-${vue.mission_id}`);
-  assert.equal(vue.projet_id, 'p_1cebc2e2');
+  assert.equal(vue.projet_id, 'p_test_synthetique_pont');
   assert.equal(vue.dossier, '/srv/essai/espace');
   assert.equal(vue.restitution, 'consultation');
   assert.equal(vue.hermes, 'faux');
@@ -97,7 +97,7 @@ test('cible exacte acceptée : trajet complet avec le faux Hermès', async () =>
   const ouverte = traces.find((t) => t.evenement === 'mission_ouverte');
   assert.equal(ouverte.mission_id, vue.mission_id);
   assert.equal(ouverte.session_hermes, vue.session_hermes);
-  assert.equal(ouverte.projet_id, 'p_1cebc2e2');
+  assert.equal(ouverte.projet_id, 'p_test_synthetique_pont');
   assert.equal(ouverte.dossier, '/srv/essai/espace');
 });
 
@@ -121,7 +121,7 @@ test('cible absente ou implicite refusée, sans action', async () => {
   const { ouvrir, hermes } = pont();
   refus(await ouvrir({ brief }), 'CIBLE_ABSENTE');
   refus(await ouvrir({ cible: null, brief }), 'CIBLE_ABSENTE');
-  for (const implicite of [{}, 'p_1cebc2e2', { projet_id: cible.projet_id },
+  for (const implicite of [{}, 'p_test_synthetique_pont', { projet_id: cible.projet_id },
     { ...cible, dossier: '' }, { projet_id: cible.projet_id, dossier: cible.dossier }]) {
     refus(await ouvrir({ cible: implicite, brief }), 'CIBLE_IMPLICITE');
   }

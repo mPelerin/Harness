@@ -22,9 +22,9 @@ function fichier(contenu) {
 const fichierDeCible = ({ projet_id, dossier, profil }) => fichier(JSON.stringify({
   profil_hermes: profil, projet_hermes: { id: projet_id, dossier },
 }));
-const cible = { projet_id: 'p_1cebc2e2', dossier: '/srv/essai/espace', profil: 'orchestrator' };
+const cible = { projet_id: 'p_test_synthetique_pont', dossier: '/srv/essai/espace', profil: 'orchestrator' };
 const fichierCible = fichierDeCible(cible);
-const reference = { ...cible, dossier: '/srv/paseo-phase-06/lot2-espace-test' };
+const reference = { ...cible, dossier: '/exemple-synthetique/test-pont' };
 
 async function demarrer(t, options, { node = [], env = {} } = {}) {
   const enfant = spawn(process.execPath, [...node, ici('http.mjs'), ...options], { env: { PASEO_POC_PORT: '0', ...env } });
