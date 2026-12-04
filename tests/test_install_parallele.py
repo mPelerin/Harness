@@ -95,6 +95,19 @@ class ParalleleTest(Base):
         self.assertFalse((RACINE / "essai").exists())
 
 
+class EcrituresSuresTest(Base):
+    def test_un_lien_piege_a_la_place_du_temporaire_n_est_jamais_suivi(self):
+        temoin = self.accueil.parent / "temoin"
+        temoin.write_text("intact\n", encoding="utf-8")
+        etat = self.prefixe / ".local/state/harness"
+        etat.mkdir(parents=True)
+        (etat / "AGENTS.md.tmp").symlink_to(temoin)
+        self.script("installer.sh", "--prefixe", self.prefixe)
+        self.assertEqual(temoin.read_text(encoding="utf-8"), "intact\n")
+        self.assertFalse((etat / "AGENTS.md").is_symlink())
+        self.assertIn("copeau-42", (etat / "AGENTS.md").read_text(encoding="utf-8"))
+
+
 class RepliTest(Base):
     def test_repli_apres_bascule_dans_home_rend_l_etat_precedent(self):
         avant = self.utile(self.accueil)

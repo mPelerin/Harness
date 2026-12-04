@@ -270,10 +270,13 @@ if [ "$ESSAI" -eq 1 ]; then
   echo "  [essai] écrirait les règles du moteur$([ -f "$CONF_LUE/profil.md" ] && echo " et le profil de l'instance")"
 else
   mkdir -p -- "$(dirname -- "$GENERE")"
-  # Le profil peut être personnel : fichier lisible par l'utilisateur seul.
-  ( umask 077; generer_agents > "$GENERE.tmp" )
-  if cmp -s -- "$GENERE.tmp" "$GENERE"; then
-    rm -f -- "$GENERE.tmp"
+  # mktemp crée un fichier neuf, lisible par l'utilisateur seul (le profil peut être personnel) :
+  # jamais d'écriture à travers un lien posé d'avance.
+  temporaire="$(mktemp -- "$ETAT/.AGENTS.md.XXXXXX")"
+  trap 'rm -f -- "$temporaire"' EXIT
+  generer_agents > "$temporaire"
+  if cmp -s -- "$temporaire" "$GENERE"; then
+    rm -f -- "$temporaire"
     echo "  [déjà bon] $(wc -l < "$GENERE") lignes"
   else
     avant="-"
@@ -282,7 +285,7 @@ else
       mkdir -p -- "$ETAT/installations"
       cp -p -- "$GENERE" "$avant"
     fi
-    mv -f -- "$GENERE.tmp" "$GENERE"
+    mv -f -- "$temporaire" "$GENERE"
     noter genere "$GENERE" "$avant"
     regles_changees=1
     echo "  [écrit] $(wc -l < "$GENERE") lignes"
