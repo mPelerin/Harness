@@ -442,6 +442,51 @@ class AssociationTest(NoteJetable):
         self.assertEqual(os.listdir(self.note.parent), ["Alpha.md"])
 
 
+class RacineDeplaceeTest(NoteJetable):
+    """La racine change de place après le contrôle du garde, avant le remplacement."""
+
+    def setUp(self):
+        super().setUp()
+        self.init()
+        self.avant = self.note.read_bytes()
+        self.ailleurs = self.dehors / "Alpha-deplace"
+
+    def qualifier_pendant(self, evenement):
+        vrai_fsync, fait = os.fsync, []
+
+        def fsync(fd):
+            vrai_fsync(fd)
+            if not fait:
+                fait.append(True)
+                evenement()
+
+        with patch.object(m.os, "fsync", fsync), self.assertRaises(m.Refus):
+            self.qualifier(harness_niveau="light")
+        self.assertTrue(fait)
+        self.assertEqual((self.ailleurs / "Alpha.md").read_bytes(), self.avant)
+        self.assertEqual([n for n in os.listdir(self.ailleurs) if "harness-tmp-" in n], [])
+
+    def test_racine_deplacee_puis_remplacee_par_un_lien_vers_un_autre_projet(self):
+        beta = self.coffre / "Beta"
+        (beta / "Alpha.md").write_bytes(self.avant)
+
+        def echanger():
+            self.note.parent.rename(self.ailleurs)
+            self.note.parent.symlink_to(beta, target_is_directory=True)
+
+        self.qualifier_pendant(echanger)
+        self.assertEqual((beta / "Alpha.md").read_bytes(), self.avant)
+
+    def test_racine_remplacee_par_un_vrai_dossier_avec_le_meme_uuid(self):
+        def echanger():
+            self.note.parent.rename(self.ailleurs)
+            self.note.parent.mkdir()
+            self.note.write_bytes(self.avant)
+
+        self.qualifier_pendant(echanger)
+        self.assertEqual(self.note.read_bytes(), self.avant)
+
+
 class LigneDeCommandeTest(NoteJetable):
     def lancer(self, *arguments, code=0):
         outil = Path(__file__).resolve().parents[1] / "scripts/vault/vault_projets.py"

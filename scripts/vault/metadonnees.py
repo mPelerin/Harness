@@ -320,8 +320,22 @@ def _copier_droits(fd, nom, vers):
         os.close(origine)
 
 
-def _ecrire_atomique(fd, nom, nouveau, ancien):
-    """Remplace `nom` d'un seul coup, seulement s'il contient encore `ancien` (None : n'existe pas)."""
+def _verifier_dossier(fd, chemin):
+    """Refuse si le descripteur ouvert au départ n'est plus le dossier qui se trouve à `chemin`."""
+    try:
+        la = os.lstat(chemin)
+    except OSError:
+        la = None
+    ici = os.fstat(fd)
+    if la is None or os.path.realpath(chemin) != str(chemin) or (la.st_dev, la.st_ino) != (ici.st_dev, ici.st_ino):
+        raise Refus(f"la racine liée a été déplacée ou remplacée pendant l'opération : {chemin}")
+
+
+def _ecrire_atomique(fd, dossier, nom, nouveau, ancien):
+    """Remplace `nom` d'un seul coup, seulement s'il contient encore `ancien` (None : n'existe pas).
+
+    Tout passe par le descripteur `fd`, dont on revérifie qu'il est toujours à l'emplacement `dossier`.
+    """
     temporaire = TEMPORAIRE.format(nom) + uuid.uuid4().hex
     # un fichier neuf suit le masque et les droits par défaut du dossier, comme toute autre note
     ouvert = os.open(temporaire, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o666 if ancien is None else 0o600, dir_fd=fd)
@@ -337,6 +351,7 @@ def _ecrire_atomique(fd, nom, nouveau, ancien):
         # remplacement. À revoir si Obsidian offre un jour une écriture conditionnelle.
         if _contenu(fd, nom) != ancien:
             raise Conflit(f"{nom} a changé pendant l'opération : relire puis recommencer")
+        _verifier_dossier(fd, dossier)
         if ancien is None:
             try:
                 os.link(temporaire, nom, src_dir_fd=fd, dst_dir_fd=fd)  # échoue si la note est apparue
@@ -407,7 +422,8 @@ def _modification(autorite, projet, role, operation, empreinte):
             yield types.SimpleNamespace(
                 droits=droits, fiche=fiche, fd_autorite=fd_autorite, nom=nom, octets=octets, texte=texte,
                 entete=lire_entete(texte),
-                ecrire=lambda neuf: _ecrire_atomique(fd, nom, neuf.encode("utf-8"), octets))
+                ecrire=lambda neuf: _ecrire_atomique(
+                    fd, droits["coffre"] / projet, nom, neuf.encode("utf-8"), octets))
 
 
 def _controler_identite(note):
@@ -444,7 +460,7 @@ def initialiser(autorite, projet, role, empreinte=None):
             # l'autorité d'abord : après une interruption, la relance reprend le même identifiant
             donnees = json.loads(note.droits["brut"])
             donnees["projets"][projet]["harness_id"] = identite
-            _ecrire_atomique(note.fd_autorite, FICHIER_AUTORITE,
+            _ecrire_atomique(note.fd_autorite, note.droits["dossier"], FICHIER_AUTORITE,
                              (json.dumps(donnees, ensure_ascii=False, indent=2) + "\n").encode("utf-8"),
                              note.droits["brut"])
         if neuf is not None:

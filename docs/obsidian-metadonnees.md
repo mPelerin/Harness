@@ -68,6 +68,8 @@ Le garde est la porte d'accès à la racine d'un projet. Il refuse les chemins a
 
 `harness_racine` ne donne aucun droit. La modifier ne change pas l'endroit où le module écrit.
 
+La racine est ouverte une seule fois, et tous les fichiers sont manipulés à partir de cette ouverture. Juste avant de remplacer la note, le module vérifie que le dossier ouvert est toujours celui qui se trouve à l'emplacement attendu. Un déplacement dans le très court instant qui suit cette vérification ne peut pas être détecté.
+
 ## Conflits et reprise
 
 La note est écrite dans un fichier temporaire puis remplacée d'un seul coup. Un fichier voisin comme `Mon-appli.conflict...`, `Mon-appli.sync-conflict-...` ou `Mon-appli (Conflicted copy ...)` bloque toute écriture. Comparez les deux versions, gardez la bonne, supprimez l'autre, puis relancez.
