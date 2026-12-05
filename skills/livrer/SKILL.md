@@ -115,7 +115,10 @@ Si la vérification ne peut être faite depuis le PC, transmettre la livraison a
    fin de "Journal de l'agent", "Livré dans preprod, #<pr>, pas encore en ligne".
    Preuve : l'issue fermée, le commit mémoire poussé.
 
-9. **Ranger.** `git -C "$BASE" worktree remove "$ARBRE"`, branche locale retirée.
+9. **Ranger.** Worktree créé par Paseo (`ARBRE` sous `~/.paseo/worktrees`) :
+   `bash <moteur>/skills/paseo-execution/scripts/paseo-espace.sh archiver --depot "$BASE" --ticket <n>` (Paseo archive le
+   workspace et retire le worktree). Sinon `git -C "$BASE" worktree remove "$ARBRE"`.
+   Dans les deux cas, branche locale retirée.
    Après le lot, CI de `preprod` : rouge, alerter, ne plus rien fusionner.
 
 **L'utilisateur a fusionné lui-même.** Vérifier l'état, puis étapes 8 et 9. Un commit de
