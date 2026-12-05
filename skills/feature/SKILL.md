@@ -61,6 +61,13 @@ son worktree `ARBRE`. La note du ticket se lit et s'écrit **dans `ARBRE`** :
 4. **Pour chaque ticket, un worktree.**
    Hermès relit le feu vert dans le coffre. Retrouver d’abord la branche de cette issue
    et son worktree en cas de reprise. Exécuter la création suivante seulement pour un ticket neuf.
+   Si la commande `paseo` existe, Paseo crée et range le worktree : un projet Paseo par
+   dépôt, un workspace par ticket, retrouvé en reprise (même ticket = même workspace).
+   ```bash
+   bash <moteur>/skills/paseo-execution/scripts/paseo-espace.sh ouvrir --depot "$BASE" --ticket <n> --mots <mots-courts>
+   # lignes WORKSPACE <id>, ARBRE <dossier>, BRANCHE <n>-<mots-courts>, ETAT cree|retrouve
+   ```
+   Sans Paseo :
    ```bash
    git -C "$BASE" fetch origin
    ARBRE="$HOME/.local/share/harness/worktrees/$NOM/<n>-<mots-courts>"
