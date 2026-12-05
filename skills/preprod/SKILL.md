@@ -69,7 +69,13 @@ L'agent ne les règle jamais. Un prérequis manque : **arrêt**, avec son nom.
    dans la note projet. Le DNS n'est pas à toucher.
 
 4. **Chercher la ressource Coolify** qui suit ce dépôt et la branche `preprod`.
-   - Elle existe : elle se redéploie seule à chaque push. Attendre la fin.
+   Avant un push susceptible de déclencher un redéploiement, vérifier si l'appli conserve
+   ses données seulement en mémoire ou dans des fichiers sans volume, et avertir l’utilisateur
+   qu'elles seront perdues si c'est le cas.
+   - Elle existe : vérifier si le déploiement automatique est activé, puis observer le
+     déploiement déclenché par le push. L'existence de la ressource ne prouve pas que le
+     redéploiement automatique fonctionne ; ne pas le déclencher manuellement pour prouver
+     l'automatisme.
    - Elle n'existe pas : en créer **une seule**, dans le projet `PROJET_COOLIFY`,
      environnement de préprod, source `SOURCE_COOLIFY`, branche `preprod`, dossier de
      base `/code`, cette adresse. En mode login, activer le Basic Auth. En mode Access, ne pas l'activer.
@@ -90,7 +96,11 @@ L'agent ne les règle jamais. Un prérequis manque : **arrêt**, avec son nom.
      avant le `?`). Avec jeton, en-têtes passés par `<( )` : 200 attendu.
    - Mode login : 401 sans login, 200 avec `curl -fsS -u "$PREPROD_LOGIN:$PREPROD_MOT_DE_PASSE"`.
    Dans les deux modes, toutes les 15 secondes, 20 essais au plus.
-   Comparer la version affichée à `origin/preprod`, sinon "Version non vérifiée".
+   Comparer la version affichée ou le commit identifié par le déploiement à
+   `origin/preprod`, sinon "Version non vérifiée". Une redirection 302 vers la
+   protection Access prouve seulement que la protection répond, pas que l'appli ni le
+   nouveau commit fonctionnent. Pour un essai d'automatisation, relever aussi le résultat
+   du déploiement déclenché par le push et distinguer ce qui est observé de ce qui manque.
 
 7. **Tenir la mémoire**, par un commit mémoire (règle R3 du skill projet) : `preprod:
    <adresse>` dans la note projet ; dans `08 Mise en ligne/<Nom> - Déploiement`, la ligne
