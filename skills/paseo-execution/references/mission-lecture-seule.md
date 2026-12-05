@@ -1,7 +1,9 @@
 # Mission courte en lecture seule (inspection + tests par un agent Codex)
 
-Pour une mission qui demande seulement qu'un agent inspecte le code et lance les tests, sans rien
-changer au dépôt : pas de worktree, pas de PR, pas de revue. Une seule session.
+Pour une revue demandée où un agent inspecte le code et lance les tests, sans rien changer au
+dépôt : pas de worktree, pas de PR. Une seule session. Une simple question sur le code ne passe pas
+par Paseo : Hermès la traite seul. Après le rapport, archiver le workspace créé pour la copie
+jetable (`paseo workspace archive <id>`).
 
 ## Avant
 1. Contexte : `sudo -n -u <compte> -H bash <skill>/scripts/paseo-contexte.sh` doit dire "orchestré".

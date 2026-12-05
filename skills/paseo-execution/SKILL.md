@@ -1,6 +1,6 @@
 ---
 name: paseo-execution
-description: Pilote des agents de code par la CLI Paseo, un ticket ou deux en parallèle. Préflight, brief de dev, PR en brouillon, revue indépendante Codex, une correction ciblée, contrôles du pilote, mesures. S'arrête à la porte 2, ne fusionne rien. À utiliser quand une mission demande Paseo, des agents Claude ou Codex, ou deux tickets disjoints menés ensemble.
+description: Pilote des agents de code par la CLI Paseo, un ticket ou deux en parallèle, chacun dans le workspace worktree de son ticket. Préflight, brief de dev, PR en brouillon, revue indépendante Codex, une correction ciblée, contrôles du pilote, mesures. S'arrête à la porte 2, ne fusionne rien. À utiliser quand une mission demande Paseo, des agents Claude ou Codex, ou deux tickets disjoints menés ensemble. Ne pas utiliser pour une question ou une lecture seule : Hermès répond sans Paseo, réservé à la création et à la revue de code.
 ---
 
 # Paseo execution : piloter des agents de code, sans passer les portes
@@ -65,11 +65,13 @@ Disponible ne veut pas dire activé. `scripts/paseo-contexte.sh` donne le mode, 
 - Passer `paseo-preflight.sh --depot D --base preprod --verif ... --dossier-verif ...`. Un ECHEC ou un
   résultat INCOMPLET arrête la mission. Le préflight ne met pas la base à jour. Pour deux tickets, renseigner
   `--perimetre` pour chacun : les fichiers autorisés doivent être disjoints.
-- Relever les identifiants avec `paseo workspace ls --json` et `paseo ls -g --json`. Vérifier le
-  chemin, la branche du worktree et les options natives avec l'aide de la version installée. Utiliser
-  `paseo run --workspace ID` dans le workspace existant. Ne pas lancer sur le seul `--cwd` si cela crée
-  implicitement un workspace. Si une création est indispensable, expliquer pourquoi et demander l'accord.
-  Une correction ou une revue ne justifie pas une création.
+- Paseo sert à créer et relire du code. Une question ou une lecture seule reste dans Hermès.
+- Un projet Paseo par dépôt, un workspace worktree par ticket. Obtenir le workspace avec
+  `scripts/paseo-espace.sh ouvrir --depot D --ticket N --mots mots-courts` : il retrouve celui du
+  ticket (dev, correction et revue y vont tous) ou le crée, branche `N-mots-courts` depuis
+  `origin/preprod`. Puis toujours `paseo run --workspace ID`. Jamais `paseo run` sans `--workspace` :
+  Paseo créerait un workspace de plus. Le workspace est archivé à la fusion de la PR
+  (`paseo-espace.sh archiver`, ou `balayer` qui passe chaque jour).
 - Suivre `references/matrice-roles-modeles.md` pour les modèles et efforts Paseo. Vérifier les deux
   auprès du démon avant le lancement. Ne substituer aucun modèle ni effort sans accord.
 
