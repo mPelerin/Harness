@@ -137,6 +137,11 @@ memoire() {
     VAULT_PROJETS="$PWD" python3 "$DEPOT/scripts/vault/vault_projets.py" nouveau "$NOM"
     niveaux qualifier "$PROJET" "${TECHNO[@]}" "${QUALIF[@]}"
   fi
+  # Accès MCP Obsidian, si ce serveur est installé sur la machine : lecture et écriture des notes du projet.
+  if command -v mcp-obsidian-acces >/dev/null 2>&1; then
+    mcp-obsidian-acces "$NOM" READ_WRITE \
+      || echo "Attention : accès MCP Obsidian non accordé. À faire : mcp-obsidian-acces \"$NOM\" READ_WRITE" >&2
+  fi
 }
 
 premier_commit() {
