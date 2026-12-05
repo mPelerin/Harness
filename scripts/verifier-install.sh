@@ -21,14 +21,19 @@
 #   Code de sortie : 0 sans problème, 1 s'il y a au moins un problème.
 #
 # Usage :
-#   bash scripts/verifier-install.sh
+#   bash scripts/verifier-install.sh [--prefixe <dossier d'une installation parallèle>]
 
 set -uo pipefail
 
+usage="Usage : bash scripts/verifier-install.sh [--prefixe <dossier>]"
 case "${1:-}" in
   "") ;;
-  -h|--aide) echo "Usage : bash scripts/verifier-install.sh"; exit 0 ;;
-  *) echo "Option inconnue : $1" >&2; echo "Usage : bash scripts/verifier-install.sh" >&2; exit 2 ;;
+  -h|--aide) echo "$usage"; exit 0 ;;
+  --prefixe)
+    # Une installation parallèle se range comme un dossier personnel : on la contrôle comme tel.
+    [ "$#" -eq 2 ] && [ -d "$2" ] || { echo "Option --prefixe : dossier introuvable." >&2; exit 2; }
+    exec env -u XDG_STATE_HOME HOME="$(cd -- "$2" && pwd -P)" bash "${BASH_SOURCE[0]}" ;;
+  *) echo "Option inconnue : $1" >&2; echo "$usage" >&2; exit 2 ;;
 esac
 
 if [ "$(id -u)" -eq 0 ]; then

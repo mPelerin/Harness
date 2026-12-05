@@ -1,0 +1,98 @@
+# Ce qui varie d'un niveau à l'autre. Le socle (socle.toml) s'ajoute toujours.
+#
+#   revue_angles              angles du skill revue pour un changement avec logique, non sensible
+#   revue_angles_sans_logique angles pour un changement de texte, de documentation ou de configuration
+#   revue_autre_modele        "sensible" (tickets sensibles) ou "toujours"
+#   prevol_strict             quand lancer pre-vol --strict
+#   documents                 notes du classeur à remplir ; "*" = toutes. Une note hors liste prend
+#                             le statut obsolete avec la raison "niveau light" écrite dedans
+#   documents_remplis         notes qui ne peuvent pas être déclarées obsolètes
+
+# Du moins exigeant au plus exigeant : la commande "monter" suit cet ordre.
+ordre = ["light", "standard", "advanced"]
+
+[niveaux.light]
+pour = "Un essai ou un petit outil à faible enjeu."
+revue_angles = [1, 2, 3, 4, 7]
+revue_angles_sans_logique = [1, 4, 7]
+revue_autre_modele = "sensible"
+prevol_strict = "avant délégation ou nuit"
+documents = ["Idée brute", "Synthèse discovery", "Pilotage", "PRD", "Stories", "Contraintes techniques", "Critères d'acceptation", "Plan de travail"]
+documents_remplis = []
+
+# Standard est le comportement du moteur avant les niveaux. Un projet sans métadonnées y reste.
+[niveaux.standard]
+pour = "Le cas normal."
+revue_angles = [1, 2, 3, 4, 5, 6, 7, 8]
+revue_angles_sans_logique = [1, 4, 7]
+revue_autre_modele = "sensible"
+prevol_strict = "avant délégation ou nuit"
+documents = ["*"]
+documents_remplis = []
+
+[niveaux.advanced]
+pour = "Un projet dont une panne ou une fuite coûterait cher."
+revue_angles = [1, 2, 3, 4, 5, 6, 7, 8]
+revue_angles_sans_logique = [1, 2, 3, 4, 5, 6, 7, 8]
+revue_autre_modele = "toujours"
+prevol_strict = "avant tout lot"
+documents = ["*"]
+documents_remplis = ["Sécurité", "Plan de test", "Déploiement"]
+
+[[niveaux.advanced.controle]]
+ou = "revue"
+texte = "Un autre modèle relit chaque changement. Impossible : écrire \"Revue par le même modèle\" en point d'attention."
+
+[[niveaux.advanced.controle]]
+ou = "verifier"
+texte = "La preuve cite l'état de chaque étape de la CI. Une CI non lancée reste \"non vérifié\"."
+
+[[niveaux.advanced.controle]]
+ou = "pre-vol"
+texte = "pre-vol --strict avant tout lot, même en local."
+
+# ---------- incubation (harness_incubation: true) ----------
+# Les exigences appliquées sont celles du niveau cité, quel que soit le niveau déclaré.
+# Le socle et les modules de risque restent entiers. On en sort par la commande "monter".
+[incubation]
+niveau_applique = "light"
+controle = [
+  { ou = "cadrage", texte = "Projet en incubation, exigences allégées. Le passage à un niveau se fait par la commande niveaux.py monter, sur votre demande." },
+]
+
+# ---------- qualification mobile (harness_mobile) ----------
+# Une clé absente n'ajoute rien. Elle ne remplace pas le module de risque "mobile", qui reste un choix à part.
+
+[mobile.aucun]
+sens = "Pas d'usage sur téléphone."
+revue_angles = []
+controle = []
+
+[mobile.responsive]
+sens = "Un site ou une appli web qui s'adapte à la largeur du téléphone."
+revue_angles = [8]
+controle = [
+  { ou = "porte-2", texte = "Les étapes Écran sont aussi déroulées en largeur téléphone (390 pixels)." },
+]
+
+[mobile.pwa]
+sens = "Une appli web installable sur l'écran d'accueil."
+revue_angles = [8]
+controle = [
+  { ou = "porte-2", texte = "Les étapes Écran sont déroulées sur téléphone, installation comprise, puis sans réseau." },
+]
+
+[mobile.natif]
+sens = "Une application installée depuis un magasin ou un fichier."
+revue_angles = [8]
+controle = [
+  { ou = "porte-2", texte = "Les étapes Écran sont déroulées sur un appareil réel." },
+  { ou = "verifier", texte = "Ce qui demande un appareil reste \"non vérifié\" tant que personne ne l'a essayé." },
+]
+
+[mobile.a-qualifier]
+sens = "La question n'est pas tranchée."
+revue_angles = []
+controle = [
+  { ou = "cadrage", texte = "Choisir avant la porte 1 entre aucun, responsive, pwa et natif." },
+]

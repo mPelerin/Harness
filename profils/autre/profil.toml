@@ -1,0 +1,12 @@
+# Profil neutre : aucune technologie supposée. Il pose le socle et des questions.
+titre = "Autre technologie"
+mcp_exclus = ["next-devtools"]
+questions = [
+  "Quel type de produit : page vitrine, appli web, appli mobile, service sans écran, script ?",
+  "Sur quels appareils sera-t-il utilisé ? (qualification mobile)",
+  "Quel langage et quel cadre, avec quelle version, et pourquoi celui-là ?",
+  "Quelles bibliothèques sont nécessaires, avec leur origine et leur version exacte ?",
+  "Quelle commande unique contrôle tout le projet, tests compris ?",
+  "Quelle commande installe, et quelle commande lance le projet ?",
+  "Où sera-t-il hébergé, et comment revient-on en arrière ?",
+]

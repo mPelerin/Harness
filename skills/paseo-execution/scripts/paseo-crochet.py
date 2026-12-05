@@ -125,10 +125,57 @@ def substitutions(texte):
         i += 1
 
 
+def sans_documents_litteraux(texte):
+    """Retire uniquement les corps de documents littéraux, sans les exécuter."""
+    lignes = texte.splitlines(keepends=True)
+    sortie, attentes, quote = [], [], None
+    for ligne in lignes:
+        if attentes:
+            delimiteur, tabulations = attentes[0]
+            contenu = ligne.rstrip("\r\n")
+            if (contenu.lstrip("\t") if tabulations else contenu) == delimiteur:
+                attentes.pop(0)
+            sortie.append("\n" if ligne.endswith("\n") else "")
+            continue
+        sortie.append(ligne)
+        i = 0
+        while i < len(ligne):
+            c = ligne[i]
+            if c == "\\" and quote != "'":
+                i += 2; continue
+            if quote:
+                if c == quote: quote = None
+                i += 1; continue
+            if c in "'\"":
+                quote = c; i += 1; continue
+            if ligne.startswith("<<", i) and not ligne.startswith("<<<", i):
+                j = i + 2
+                tabulations = ligne[j:j+1] == "-"
+                if tabulations: j += 1
+                while j < len(ligne) and ligne[j] in " \t": j += 1
+                debut = j
+                while j < len(ligne) and ligne[j] not in " \t\r\n;&|<>()":
+                    if ligne[j] in "'\"":
+                        fin = ligne.find(ligne[j], j + 1)
+                        if fin < 0: break
+                        j = fin + 1
+                    elif ligne[j] == "\\" and j + 1 < len(ligne): j += 2
+                    else: j += 1
+                try:
+                    mots = shlex.split(ligne[debut:j])
+                except ValueError:
+                    mots = []
+                if len(mots) == 1: attentes.append((mots[0], tabulations))
+                i = max(j, i + 2); continue
+            i += 1
+    return "".join(sortie)
+
+
 def commandes(texte, profondeur=0):
     """Découpe un texte de shell en commandes simples (listes de mots), sans rien exécuter."""
     if profondeur > 8:
         raise ValueError("imbrication trop profonde")
+    texte = sans_documents_litteraux(texte)
     texte = texte.replace("\\\n", "")   # continuation de ligne, comme le shell
     for interieur in substitutions(texte):
         yield from commandes(interieur, profondeur + 1)
@@ -186,6 +233,34 @@ def simple(mots, profondeur):
             i += 1                      # la durée
 
 
+def interdit(cle, valeur):
+    cle = cle.lower().replace("-", "_")
+    if not isinstance(valeur, str):
+        return False
+    v = valeur.lower().replace("_", "-").replace(" ", "-")
+    return (("model" in cle or "provider" in cle or "fournisseur" in cle) and any(x in v for x in ("opus", "astra"))) or ("mode" in cle and ("bypass" in v or "full-access" in v))
+
+
+# Les champs libres (labels, titre, prompt, etc.) ne sont pas de la configuration.
+CHAMPS_MCP = {"provider", "providerid", "model", "modelid", "mode", "modeid"}
+OBJETS_MCP = {"config", "configuration", "settings", "options", "agent", "agentconfig", "agentsettings", "schedule", "scheduleconfig"}
+OUTILS_MCP_CONTROLES = {"create_agent", "update_agent", "set_agent_mode", "create_schedule", "update_schedule"}
+
+
+def champs_interdits(obj):
+    if not isinstance(obj, dict):
+        return False
+    for cle, valeur in obj.items():
+        if not isinstance(cle, str):
+            continue
+        normalise = cle.lower().replace("_", "").replace("-", "")
+        if normalise in CHAMPS_MCP and interdit(cle, valeur):
+            return True
+        if normalise in OBJETS_MCP and champs_interdits(valeur):
+            return True
+    return False
+
+
 def classer(donnees):
     if not isinstance(donnees, dict):
         return "erreur"
@@ -195,6 +270,8 @@ def classer(donnees):
     bas = outil.lower()
     if bas.startswith("mcp__") and "paseo" in bas:
         nom = bas.rsplit("__", 1)[-1]
+        if nom in OUTILS_MCP_CONTROLES and champs_interdits(entree):
+            return "erreur"
         return "lecture" if nom in LECTURE_MCP else "lancement" if nom in LANCEMENT_MCP else "action"
     if "command" not in entree:
         return "erreur" if bas in SHELL_OUTILS else "lecture"
@@ -208,6 +285,15 @@ def classer(donnees):
             return "erreur"
     except ValueError:
         return "erreur"
+    for c in liste:
+        if not c or os.path.basename(c[0]) != "paseo" or not any(x in ("run", "send") for x in c[1:]):
+            continue
+        for i, mot in enumerate(c):
+            cle, sep, valeur = mot.partition("=")
+            if cle in ("--model", "--provider", "--mode"):
+                valeur = valeur if sep else (c[i + 1] if i + 1 < len(c) else "")
+                if interdit(cle, valeur):
+                    return "erreur"
     classes = [classe_paseo(c[1:]) for c in liste if c and os.path.basename(c[0]) == "paseo"]
     return max(classes, key=RANG.get, default="lecture")
 

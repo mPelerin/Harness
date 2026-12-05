@@ -1,0 +1,6 @@
+# Profil de démonstration, sans Next.js ni bibliothèque à installer.
+titre = "Petite API en Python, bibliothèque standard"
+installation = "python3 --version"
+lancement = "python3 app.py"
+verification = "python3 -m unittest discover -q"
+mcp_exclus = ["next-devtools"]

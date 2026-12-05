@@ -24,6 +24,8 @@ coup d'oeil. Les critères du ticket se lisent dans sa note du vault.
 
 Règles R1 à R3 du skill projet. La commande se lance dans `code/` du worktree du ticket
 (`$ARBRE/code`), ou du dépôt `BASE` hors ticket. Pas de dépôt : **arrêt**.
+Lire aussi le niveau (R7 du skill projet) : ses contrôles marqués `[verifier]` et
+`[porte-2]` s'ajoutent aux critères de l'étape 5.
 
 ## Étapes
 
@@ -57,6 +59,8 @@ Règles R1 à R3 du skill projet. La commande se lance dans `code/` du worktree 
 5. **Relier aux critères de la note du ticket**, quand il y en a une.
    Pour chaque condition de "C'est fini quand" : une preuve (nom du test, sortie,
    `chemin:ligne`) ou "non vérifié" avec la raison (écran, téléphone, en ligne).
+   Chaque contrôle `[verifier]` ou `[porte-2]` du niveau reçoit de même une preuve ou
+   "non vérifié".
    Aucun critère passé sous silence. Écrire le résumé dans la note du ticket du
    worktree, rubrique "Journal de l'agent", à la date du jour.
    Hors ticket (mise en ligne, contrôle d'ensemble) : une ligne par critère dans le
@@ -76,6 +80,7 @@ Règles R1 à R3 du skill projet. La commande se lance dans `code/` du worktree 
    Code de sortie : 0
    Dernière ligne : <recopiée telle quelle>
    Critères du ticket : 3 prouvés sur 4, 1 non vérifié (écran téléphone)
+   Niveau : standard, modules : aucun, contrôles du niveau non vérifiés : aucun
    CI : non lancée
    ```
 
