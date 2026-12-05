@@ -80,3 +80,9 @@ Les deux premiers risques ne se corrigent pas dans le code du pont. Tant qu'ils 
 - **Le fil n'est pas authentifié par le pont.** Il croit la paire `openai/session` et `openai/subject` qu'il reçoit et ne vérifie pas sa provenance. Celle-ci dépend entièrement du canal authentifié du connecteur, que le pont ne contrôle pas et qui n'est pas prouvé ici. Qui peut joindre le port peut inventer une paire et déclencher le brief, au plus 100 fois par démarrage. Qui connaît la paire d'un autre fil et son `mission_id` peut lire sa mission.
 - Les missions vivent en mémoire. Un redémarrage les oublie et rend un essai à chaque fil.
 - Le format des réponses Hermès vient de la documentation. Il reste à confirmer au premier essai réel.
+
+## Attestation LAB
+
+Le module `delegation-protegee.mjs` est une expérience LAB isolée. **Le pont réel n'est pas activé** par ce module. Le jeton signé permet de vérifier son émetteur, son audience et son sujet, ainsi que sa période et sa portée. Le corps de la requête n'est pas signé par ce jeton : `openai/session` est une corrélation non authentifiée. Un fil différent ne donne ni ne retire de droit et ne choisit pas le projet. Aucun fil n'est attesté.
+
+L'autorisation dépend du sujet et de l'émetteur signés, de la portée, et d'un rattachement côté serveur vers un projet. Ce rattachement en mémoire expire et peut être révoqué sans redémarrage. Une même exécution est dédupliquée, même pour des demandes simultanées ; un échec reste mémorisé. Le jeton porteur reste rejouable : la déduplication des effets ne prouve pas le contraire. La mémoire et sa déduplication disparaissent au redémarrage. Ce dispositif ne prouve ni le transport réel, ni l'identité d'un fil, ni le confinement d'Hermès.

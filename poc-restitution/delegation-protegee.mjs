@@ -1,7 +1,6 @@
 import { createPublicKey, verify } from 'node:crypto';
 
 const text = (value) => typeof value === 'string' && value.trim().length > 0;
-const bindingKey = (account, thread) => JSON.stringify([account, thread]);
 const decode = (part) => JSON.parse(Buffer.from(part, 'base64url').toString('utf8'));
 
 function authenticatedClaims(authorization, { key, issuer, audience, now }) {
@@ -50,21 +49,12 @@ export function createTestDelegation({ issuer, audience, scope, publicKey, bindi
   const issuerUrl = new URL(issuer);
   if (issuerUrl.protocol !== 'https:' || issuerUrl.username || issuerUrl.password ||
       issuerUrl.search || issuerUrl.hash || !text(audience) || !text(scope) || /\s/.test(scope) ||
-      typeof execute !== 'function' || typeof clock !== 'function' || !Array.isArray(bindings)) {
+      typeof execute !== 'function' || typeof clock !== 'function' || typeof bindings?.run !== 'function') {
     throw new TypeError('Configuration de délégation invalide');
   }
   const key = createPublicKey(publicKey);
   if (key.asymmetricKeyType !== 'rsa' || key.asymmetricKeyDetails.modulusLength < 2048) {
     throw new TypeError('Clé publique RSA de 2048 bits minimum requise');
-  }
-
-  const projects = new Map();
-  for (const { account, thread, project } of bindings) {
-    const id = bindingKey(account, thread);
-    if (![account, thread, project].every(text) || projects.has(id)) {
-      throw new TypeError('Rattachement opérateur invalide ou en double');
-    }
-    projects.set(id, project);
   }
 
   return async function handle(request) {
@@ -81,11 +71,11 @@ export function createTestDelegation({ issuer, audience, scope, publicKey, bindi
 
     const thread = await readThread(request.body);
     if (thread === null) return new Response(null, { status: 400 });
-    const project = projects.get(bindingKey(claims.sub, thread));
-    if (project === undefined) return new Response(null, { status: 403 });
-
+    // LAB : le fil du corps n'est pas attesté et ne choisit aucun droit.
     try {
-      await execute({ project, operation: 'simulation' });
+      const allowed = await bindings.run({ issuer: claims.iss, account: claims.sub, now,
+        execute: (project) => execute({ project, operation: 'simulation' }) });
+      if (!allowed) return new Response(null, { status: 403 });
       return new Response(null, { status: 204 });
     } catch {
       return new Response(null, { status: 503 });
