@@ -172,7 +172,7 @@ def main():
         if review:
             prefere = 'claude' if a.codeur == 'codex' else 'codex'
             p = prefere if prefere in possible else possible[0]
-            model = 'claude-sonnet-5-5' if p == 'claude' else 'gpt-6.2-sol'; effort = 'medium'
+            model, effort = ('claude-sonnet-5-5', 'medium') if p == 'claude' else ('gpt-6.2-sol', 'low')
             independance = p != a.codeur
         else:
             p = possible[0]

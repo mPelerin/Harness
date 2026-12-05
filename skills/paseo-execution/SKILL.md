@@ -76,36 +76,40 @@ Disponible ne veut pas dire activé. `scripts/paseo-contexte.sh` donne le mode, 
   auprès du démon avant le lancement. Ne substituer aucun modèle ni effort sans accord.
 
 ## Étapes
-Hermès choisit le spécialiste via `profile_routes` selon la matrice des profils. Le spécialiste choisit
+Hermès choisit le spécialiste via `profile_routes` selon la matrice des profils : le profil de code du
+domaine du ticket (backend-engineer, frontend-engineer...), seul à avoir un terminal. Ce spécialiste pilote
+Paseo et garde la mission jusqu'au bilan ; l'orchestrateur ne reçoit que le bilan final. Le spécialiste choisit
 l'exécutant Paseo avec `paseo-routage.py choisir`, contrôle son lancement et vérifie après chaque
 lancement le runtime avec `paseo-controle-lancement.py runtime`. Entre réflexion stratégique et
 préparation technique, le profil `reviewer` réalise une revue préventive indépendante selon la
-complexité et le risque, avec sécurité si nécessaire. Maximum deux tentatives sur un même problème :
-l'orchestrateur arbitre ensuite et conserve les blocages regroupés.
-1. **Hermès cadre.** Lire l'existant et préparer un brief court (`templates/brief-dev.md`) : fichiers
+complexité et le risque, avec sécurité si nécessaire. Une seule correction : si un problème reste,
+le spécialiste s'arrête et le remonte dans son bilan, l'orchestrateur arbitre.
+1. **Le spécialiste cadre.** Lire l'existant et préparer un brief court (`templates/brief-dev.md`) : fichiers
    autorisés, critères vérifiables, commande de test. Vérifier le worktree et le SHA de départ.
 2. **L’exécutant choisi développe.** Dans le workspace identifié, produire un commit et ses preuves. Utiliser
    `--no-wait`, le fournisseur/modèle et `--thinking` de la matrice, le label du mode et `auto` pour Claude.
    Ni push ni PR par l'agent.
 3. **La revue croisée relit en lecture seule.** Même workspace, brief indépendant (`templates/brief-revue.md`),
-   diff du commit, critères et impacts directs seulement. Vérifier le SHA et l'arbre après la revue.
-4. **Hermès arbitre.** Ne retenir comme bloquant qu'un critère non respecté, une régression démontrée
+   diff du commit, critères et impacts directs seulement, sans rejouer les tests. Bloquants seulement,
+   rendu court. Vérifier le SHA et l'arbre après la revue.
+4. **Le spécialiste arbitre.** Ne retenir comme bloquant qu'un critère non respecté, une régression démontrée
    ou un risque concret significatif. Ne pas renvoyer automatiquement tous les constats.
 5. **L’exécutant corrige.** `paseo send` à la session de développement, uniquement pour les bloquants retenus.
    Un seul cycle automatique, sans recherche systématique hors périmètre. Relever le nouveau SHA.
-6. **La revue croisée revoit le correctif.** Réutiliser la session de revue, vérifier uniquement le diff du
-   correctif et ses impacts directs. Si des bloquants restent, s'arrêter pour décision humaine.
-7. **Hermès vérifie et prépare la PR.** Contrôler SHA, arbre, périmètre et tests avec `paseo-verifier.sh`.
+6. **Le spécialiste vérifie le correctif.** Pas de re-revue : relancer les tests avec `paseo-verifier.sh`.
+   Si un test échoue ou qu'un bloquant reste, s'arrêter et le remonter dans le bilan.
+7. **Le spécialiste vérifie et prépare la PR.** Contrôler SHA, arbre, périmètre et tests avec `paseo-verifier.sh`.
    Faire les opérations Git déterministes et préparer la PR en brouillon avec `templates/brief-pr.md`,
    sans agent de publication et seulement dans les limites d'autorisation du ticket. Lire la CI par SHA.
-8. **Validation humaine.** Rendre le bilan et s'arrêter à la porte 2. Ne rien fusionner.
+8. **Bilan.** Le spécialiste rend son bilan à l'orchestrateur, qui le transmet à l'utilisateur.
+   S'arrêter à la porte 2. Ne rien fusionner.
 
 ## Budget de suivi
 Consulter `paseo-budget.py budget` selon le rôle et la complexité. Ces budgets déclenchent un point
 d'étape, pas un arrêt : continuer tant qu'un progrès est constaté. Le suivi des événements avec
 `paseo-budget.py surveiller` signale les erreurs et relances répétées. Enregistrer un événement
 `point-etape` avec `t` et `minutes_avant_point_etape` pour surveiller le temps ; un commit porte
-`sha` et un diff porte `cle`. Deux tentatives sur le même problème, puis arbitrage de l'orchestrateur.
+`sha` et un diff porte `cle`. Une seule correction, puis arbitrage de l'orchestrateur.
 Utiliser `paseo wait` avec un délai borné, puis inspecter l'état ; un délai de CLI n'est pas un arrêt.
 
 ## Mission courte en lecture seule
