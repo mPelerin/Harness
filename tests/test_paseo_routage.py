@@ -120,7 +120,7 @@ class CasBrief(Aides, unittest.TestCase):
             o=json.loads(r.stdout)
             self.assertEqual(o['fournisseur'],pref)
             self.assertEqual(o['independance_fournisseur'],pref != codeur)
-            self.assertEqual(o['effort'],'medium')
+            self.assertEqual(o['effort'],'medium' if pref == 'claude' else 'low')
 
     def test_modeles_et_urgence(self):
         for provider,model in [('claude','claude-opus-5-5'),('codex','gpt-6.2-astra')]:
@@ -211,6 +211,8 @@ class RegressionB1(Aides, unittest.TestCase):
         self.assertEqual(self.lancement('claude','claude-sonnet-5-5',role='revue',mode='auto').returncode,0)
         self.assertEqual(self.lancement('claude','claude-sonnet-5-5',role='re-revue',mode='plan').returncode,0)
         self.assertEqual(self.lancement('codex','gpt-6.2-sol',role='revue',mode='plan').returncode,1)
+        self.assertEqual(self.lancement('codex','gpt-6.2-sol',thinking='low',role='revue',mode='auto-review').returncode,0)
+        self.assertEqual(self.lancement('codex','gpt-6.2-sol',role='revue',mode='auto-review').returncode,1)
         for codeur,model in [('codex','claude-sonnet-5-5'),('claude','gpt-6.2-sol')]:
             self.f.write_text(json.dumps(usage(10,20)))
             r=call('paseo-routage.py','choisir','--role','re-revue','--codeur',codeur,'--usage',str(self.f))
